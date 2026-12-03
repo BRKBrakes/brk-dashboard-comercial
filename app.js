@@ -4482,23 +4482,34 @@ async function cargarDesdeCarpeta(claveFuente, forzarSeleccion) {
     estado.textContent = `Leyendo ${archivo.name}...`;
     const buffer = await archivo.arrayBuffer();
     const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
-    // Archivos multi-pestaña (una hoja por periodo) suelen traer la más reciente al final
-    const nombreHoja = wb.SheetNames[wb.SheetNames.length - 1];
-    const hoja = wb.Sheets[nombreHoja];
-    const filas = XLSX.utils.sheet_to_json(hoja, { defval: null });
-
-    if (!filas.length) { estado.textContent = 'El archivo no tiene datos.'; progreso.style.display = 'none'; return; }
-
-    const columnasArchivo = Object.keys(filas[0]);
-
-    // Elegir el mapeo que mejor coincida (soporta fuentes con más de un formato posible, ej. Facilitadores)
+    // Archivos multi-pestaña (una hoja por periodo): se toma la hoja MÁS RECIENTE (la última) que tenga el
+    // formato esperado. Se saltan hojas de resumen (ej. "CONSOLIDADO ...", tablas dinámicas) que quedan al final.
     const candidatos = fuente.mapeos || [fuente.mapeo];
-    let mejorMapeo = candidatos[0];
-    let mejorFaltantes = Object.keys(candidatos[0]).filter(c => !columnasArchivo.includes(c));
-    candidatos.slice(1).forEach(m => {
-      const f = Object.keys(m).filter(c => !columnasArchivo.includes(c));
-      if (f.length < mejorFaltantes.length) { mejorMapeo = m; mejorFaltantes = f; }
-    });
+    const evaluarHoja = (nombre) => {
+      const f = XLSX.utils.sheet_to_json(wb.Sheets[nombre], { defval: null });
+      if (!f.length) return null;
+      const cols = Object.keys(f[0]);
+      let mapeo = candidatos[0];
+      let faltan = Object.keys(candidatos[0]).filter(c => !cols.includes(c));
+      candidatos.slice(1).forEach(m => {
+        const x = Object.keys(m).filter(c => !cols.includes(c));
+        if (x.length < faltan.length) { mapeo = m; faltan = x; }
+      });
+      return { nombre, filas: f, mapeo, faltan };
+    };
+    let elegida = null, ultimaEvaluada = null;
+    for (let i = wb.SheetNames.length - 1; i >= 0; i--) {
+      const ev = evaluarHoja(wb.SheetNames[i]);
+      if (!ev) continue;
+      if (!ultimaEvaluada) ultimaEvaluada = ev;
+      if (ev.faltan.length <= 3) { elegida = ev; break; }
+    }
+    if (!elegida) elegida = ultimaEvaluada;
+    if (!elegida) { estado.textContent = 'El archivo no tiene datos.'; progreso.style.display = 'none'; return; }
+    const nombreHoja = elegida.nombre;
+    const filas = elegida.filas;
+    const mejorMapeo = elegida.mapeo;
+    const mejorFaltantes = elegida.faltan;
 
     if (mejorFaltantes.length > 3) {
       estado.innerHTML = `<span style="color:#ff6b6b;">El archivo no tiene el formato esperado de ${fuente.titulo} (hoja leída: "${nombreHoja}"). Faltan columnas: ${mejorFaltantes.join(', ')}</span>`;
