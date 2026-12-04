@@ -2744,6 +2744,8 @@ const FUENTES_DATA = {
 
 let REMISIONES_DATA = null;
 let REMISIONES_KAM_SEL = [];
+let REMISIONES_CLIENTE_SEL = [];
+let REMISIONES_SUC_SEL = [];
 
 async function loadRemisiones() {
   const el = document.getElementById('view-remisiones');
@@ -2751,7 +2753,9 @@ async function loadRemisiones() {
   const r = await rpc('dash_remisiones_resumen', { p_token: TOKEN });
   if (!r.ok) { el.innerHTML = '<div class="loading">Sesión expirada.</div>'; return; }
   REMISIONES_DATA = r;
-  REMISIONES_KAM_SEL = null;
+  REMISIONES_KAM_SEL = [];
+  REMISIONES_CLIENTE_SEL = [];
+  REMISIONES_SUC_SEL = [];
   renderRemisiones();
 }
 
@@ -2760,44 +2764,72 @@ function renderRemisiones() {
   const r = REMISIONES_DATA;
   const filas = r.filas || [];
   const meses = [...new Set(filas.map(f => f.mes))].sort((a,b) => a-b);
+  const kamSel = REMISIONES_KAM_SEL || [], cliSel = REMISIONES_CLIENTE_SEL || [];
+  let sucSel = REMISIONES_SUC_SEL || [];
 
-  const filasFiltradas = (REMISIONES_KAM_SEL && REMISIONES_KAM_SEL.length) ? filas.filter(f => REMISIONES_KAM_SEL.includes(f.vendedor)) : filas;
+  // Sucursales disponibles: acotadas a las razones sociales elegidas (si hay). Se descartan selecciones que ya no aplican.
+  const filasParaSuc = cliSel.length ? filas.filter(f => cliSel.includes(f.cliente)) : filas;
+  const sucDisponibles = [...new Set(filasParaSuc.map(f => f.sucursal_factura).filter(x => x))].sort();
+  sucSel = sucSel.filter(x => sucDisponibles.includes(x));
+  REMISIONES_SUC_SEL = sucSel;
+  const opcionesCliente = [...new Set(filas.map(f => f.cliente).filter(x => x))].sort().map(c => ({ value: c, label: c }));
+  const opcionesSuc = sucDisponibles.map(x => ({ value: x, label: x }));
+
+  // Filtros de razón social y sucursal (sin KAM): alimentan la tabla "Totales por KAM", que sigue mostrando todos los KAM
+  const filasBase = filas.filter(f => (!cliSel.length || cliSel.includes(f.cliente)) && (!sucSel.length || sucSel.includes(f.sucursal_factura)));
+  // Con KAM además: alimentan tarjetas y detalle
+  const filasFiltradas = kamSel.length ? filasBase.filter(f => kamSel.includes(f.vendedor)) : filasBase;
+  const valorFiltrado = filasFiltradas.reduce((t, f) => t + (f.valor||0), 0);
+  const docsFiltrados = filasFiltradas.reduce((t, f) => t + (f.num_docs||0), 0);
 
   const grupos = {};
   filasFiltradas.forEach(f => {
+    const suc = f.sucursal_factura || '';
+    const cli = f.cliente || '';
+    const k = cli + '|||' + suc;
     grupos[f.vendedor] = grupos[f.vendedor] || {};
-    grupos[f.vendedor][f.sucursal_factura] = grupos[f.vendedor][f.sucursal_factura] || {};
-    grupos[f.vendedor][f.sucursal_factura][f.mes] = (grupos[f.vendedor][f.sucursal_factura][f.mes]||0) + f.valor;
+    grupos[f.vendedor][k] = grupos[f.vendedor][k] || { cli, suc, meses: {} };
+    grupos[f.vendedor][k].meses[f.mes] = (grupos[f.vendedor][k].meses[f.mes]||0) + f.valor;
   });
 
-  let html = renderBarraFiltros([{ id: 'kam', label: 'KAM', valor: REMISIONES_KAM_SEL, etiquetaDe: v => titleCase(v) }]) +
+  let html = `<div class="card card-filtros" style="padding:12px 20px;margin-bottom:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+    ${renderMultiSelect('remCliente', opcionesCliente, cliSel, 'Todas las razones sociales')}
+    ${renderMultiSelect('remSuc', opcionesSuc, sucSel, 'Todas las sucursales')}
+  </div>` +
+  renderBarraFiltros([
+    { id: 'kam', label: 'KAM', valor: kamSel, etiquetaDe: v => titleCase(v) },
+    { id: 'cliente', label: 'Razón social', valor: cliSel },
+    { id: 'sucursal', label: 'Sucursal', valor: sucSel }
+  ]) +
   `<div class="kpis">
-    <div class="kpi"><div class="label">Valor Remisiones</div><div class="value">${money(r.valor_total)}</div></div>
-    <div class="kpi"><div class="label"># Remisiones</div><div class="value">${r.num_remisiones||0}</div></div>
+    <div class="kpi"><div class="label">Valor Remisiones</div><div class="value">${money(valorFiltrado)}</div></div>
+    <div class="kpi"><div class="label"># Remisiones</div><div class="value">${docsFiltrados.toLocaleString('es-CO')}</div></div>
   </div>`;
 
   const totalesPorKam = {};
   const conteosPorKam = {};
-  filas.forEach(f => {
+  filasBase.forEach(f => {
     totalesPorKam[f.vendedor] = (totalesPorKam[f.vendedor]||0) + f.valor;
     conteosPorKam[f.vendedor] = (conteosPorKam[f.vendedor]||0) + (f.num_docs||0);
   });
   const kamOrdenados = Object.keys(totalesPorKam).sort((a,b) => totalesPorKam[b]-totalesPorKam[a]);
+  const totalBase = kamOrdenados.reduce((t,k) => t + totalesPorKam[k], 0);
+  const docsBase = kamOrdenados.reduce((t,k) => t + (conteosPorKam[k]||0), 0);
   html += `<div class="card"><h2>Totales por KAM (clic para filtrar, varios a la vez)</h2><table><tr><th>KAM</th><th class="num">Valor en remisiones</th><th class="num">#</th></tr>`;
   kamOrdenados.forEach(k => {
-    const activo = (REMISIONES_KAM_SEL||[]).includes(k);
-    html += `<tr class="fila-kam-rem" data-kam="${k.replace(/"/g,'&quot;')}" style="cursor:pointer;${activo?'background:#2a2e24;border-left:3px solid var(--neon);':''}"><td>${titleCase(k)}</td><td class="num money">${money(totalesPorKam[k])}</td><td class="num">${(conteosPorKam[k]||0).toLocaleString('es-CO')}</td></tr>`;
+    const activo = kamSel.includes(k);
+    html += `<tr class="fila-kam-rem" data-kam="${esc(k)}" style="cursor:pointer;${activo?'background:#2a2e24;border-left:3px solid var(--neon);':''}"><td>${esc(titleCase(k))}</td><td class="num money">${money(totalesPorKam[k])}</td><td class="num">${(conteosPorKam[k]||0).toLocaleString('es-CO')}</td></tr>`;
   });
-  html += `<tr class="fila-total"><td>TOTAL</td><td class="num money">${money(r.valor_total)}</td><td class="num">${(r.num_remisiones||0).toLocaleString('es-CO')}</td></tr>`;
+  html += `<tr class="fila-total"><td>TOTAL</td><td class="num money">${money(totalBase)}</td><td class="num">${docsBase.toLocaleString('es-CO')}</td></tr>`;
   html += '</table></div>';
 
-  html += `<div class="card"><h2>Remisiones por vendedor y sucursal</h2><table><tr><th>Vendedor</th><th>Sucursal</th>${meses.map(m=>`<th class="num">${MESES[m-1]}</th>`).join('')}<th class="num">Total</th></tr>`;
+  html += `<div class="card"><h2>Remisiones por vendedor, razón social y sucursal</h2><table><tr><th>Vendedor</th><th>Razón social</th><th>Sucursal</th>${meses.map(m=>`<th class="num">${MESES[m-1]}</th>`).join('')}<th class="num">Total</th></tr>`;
   Object.keys(grupos).sort().forEach(vend => {
-    const sucursales = grupos[vend];
-    Object.keys(sucursales).sort().forEach(suc => {
+    const items = Object.values(grupos[vend]).sort((x,y) => (x.cli+x.suc).localeCompare(y.cli+y.suc));
+    items.forEach(it => {
       let totalFila = 0;
-      const celdas = meses.map(m => { const v = sucursales[suc][m]||0; totalFila += v; return `<td class="num money">${v?money(v):''}</td>`; }).join('');
-      html += `<tr><td>${titleCase(vend)}</td><td>${suc}</td>${celdas}<td class="num money">${money(totalFila)}</td></tr>`;
+      const celdas = meses.map(m => { const v = it.meses[m]||0; totalFila += v; return `<td class="num money">${v?money(v):''}</td>`; }).join('');
+      html += `<tr><td>${esc(titleCase(vend))}</td><td>${esc(it.cli)}</td><td>${esc(it.suc)}</td>${celdas}<td class="num money">${money(totalFila)}</td></tr>`;
     });
   });
   html += '</table></div>';
@@ -2811,7 +2843,13 @@ function renderRemisiones() {
       renderRemisiones();
     });
   });
-  activarBarraFiltros(el, { kam: (v) => { REMISIONES_KAM_SEL = (REMISIONES_KAM_SEL||[]).filter(x=>x!==v); renderRemisiones(); } }, () => { REMISIONES_KAM_SEL = []; renderRemisiones(); });
+  activarMultiSelect('remCliente', (vals) => { REMISIONES_CLIENTE_SEL = vals; renderRemisiones(); });
+  activarMultiSelect('remSuc', (vals) => { REMISIONES_SUC_SEL = vals; renderRemisiones(); });
+  activarBarraFiltros(el, {
+    kam: (v) => { REMISIONES_KAM_SEL = (REMISIONES_KAM_SEL||[]).filter(x=>x!==v); renderRemisiones(); },
+    cliente: (v) => { REMISIONES_CLIENTE_SEL = (REMISIONES_CLIENTE_SEL||[]).filter(x=>x!==v); renderRemisiones(); },
+    sucursal: (v) => { REMISIONES_SUC_SEL = (REMISIONES_SUC_SEL||[]).filter(x=>x!==v); renderRemisiones(); }
+  }, () => { REMISIONES_KAM_SEL = []; REMISIONES_CLIENTE_SEL = []; REMISIONES_SUC_SEL = []; renderRemisiones(); });
 }
 
 function colorKpiCartera(pct) {
