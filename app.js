@@ -3,6 +3,13 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 
 let TOKEN = sessionStorage.getItem('brk_token') || null;
 let ROL = sessionStorage.getItem('brk_rol') || null;
+// Año de consulta (selector global). Por defecto: año actual; no se persiste (al recargar vuelve al actual)
+const ANIO_ACTUAL = new Date().getFullYear();
+const ANIO_MIN = 2023;
+let ANIO = ANIO_ACTUAL;
+let ANIOS_DISPONIBLES = [ANIO_ACTUAL];
+// Último mes visible del año seleccionado (12 si es un año cerrado)
+const mesMaxAnio = () => ANIO < ANIO_ACTUAL ? 12 : new Date().getMonth() + 1;
 let KAM_ASIGNADOS = JSON.parse(sessionStorage.getItem('brk_kam_asignados') || '[]');
 
 // Solo se reintentan consultas de lectura (nunca cargas, guardados ni cambios)
@@ -14,7 +21,8 @@ async function rpc(fn, params = {}) {
     headers: {
       'Content-Type': 'application/json',
       'apikey': SUPABASE_ANON_KEY,
-      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+      'x-client-info': `brk-dashboard anio=${ANIO}`
     },
     body: JSON.stringify(params)
   });
@@ -129,7 +137,32 @@ document.querySelectorAll('#sub-oportunidades .tab').forEach(sub => {
   });
 });
 
+// ---- SELECTOR GLOBAL DE AÑO ----
+function iniciarSelectorAnio() {
+  const sel = document.getElementById('anioSel');
+  if (!sel || sel.dataset.listo) return;
+  sel.dataset.listo = '1';
+  sel.innerHTML = '';
+  for (let y = ANIO_ACTUAL; y >= ANIO_MIN; y--) sel.innerHTML += `<option value="${y}">${y}</option>`;
+  sel.value = String(ANIO);
+  sel.addEventListener('change', () => {
+    ANIO = parseInt(sel.value, 10);
+    document.getElementById('anioPill').classList.toggle('hidden', ANIO === ANIO_ACTUAL);
+    // fuerza repoblar los selectores de mes (el último mes visible cambia en años cerrados)
+    document.querySelectorAll('[data-poblado-hasta]').forEach(e => { delete e.dataset.pobladoHasta; });
+    const tabAct = document.querySelector('#app > main > .tabs > .tab.active');
+    if (!tabAct) return;
+    let t = tabAct.dataset.tab;
+    if (t === 'oportunidades') {
+      const sub = document.querySelector('#sub-oportunidades .tab.active');
+      if (sub) t = sub.dataset.subtab;
+    }
+    loadTab(t);
+  });
+}
+
 async function showApp() {
+  iniciarSelectorAnio();
   document.getElementById('login').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   if (!ROL) ROL = 'admin'; // sesiones antiguas antes de roles
@@ -203,7 +236,7 @@ async function loadTab(tab) {
 }
 
 function poblarSelectMeses() {
-  const mesActual = new Date().getMonth() + 1; // se actualiza solo cada mes
+  const mesActual = mesMaxAnio(); // se actualiza solo cada mes
   const dSel = document.getElementById('mesDesde');
   const hSel = document.getElementById('mesHasta');
   if (dSel.dataset.pobladoHasta == mesActual) return; // ya poblado para el mes actual, no repetir
@@ -381,7 +414,7 @@ const ORDEN_KAM_TAB = [
 ];
 
 function poblarSelectMesesKam() {
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const dSel = document.getElementById('kamMesDesde');
   const hSel = document.getElementById('kamMesHasta');
   if (!dSel || !hSel) return;
@@ -400,11 +433,11 @@ async function loadKamVentas() {
   const el = document.getElementById('view-kam');
   el.innerHTML = '<div class="loading">Cargando ventas por KAM...</div>';
 
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const mesDesde = KAM_VENTAS_MES_DESDE || 1;
   const mesHasta = KAM_VENTAS_MES_HASTA || mesActual;
 
-  const r = await rpc('dash_kam_ventas_mensual', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026 });
+  const r = await rpc('dash_kam_ventas_mensual', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO });
   if (!r.ok) { el.innerHTML = `<div class="loading">${r.error || 'Error al cargar'}</div>`; return; }
 
   const datos = r.ventas_por_mes || [];
@@ -449,7 +482,7 @@ async function loadKamVentas() {
         <div style="flex:1 1 240px;min-width:220px;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">Venta Total</div><div class="value" style="font-size:15px;">${money(res.venta_total)}</div></div>
           <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">% Cumpl. Presupuesto</div><div class="value" style="font-size:15px;color:${colorPresup};">${pctPresup}%</div></div>
-          <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">% Crecim. vs 2025</div><div class="value" style="font-size:15px;color:${colorCrec};">${pctCrecimiento === null ? 'N/A' : pctCrecimiento + '%'}</div></div>
+          <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">% Crecim. vs ${ANIO-1}</div><div class="value" style="font-size:15px;color:${colorCrec};">${pctCrecimiento === null ? 'N/A' : pctCrecimiento + '%'}</div></div>
           <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">Cartera Total</div><div class="value" style="font-size:15px;">${money(res.cartera_total)}</div></div>
           <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">Cartera Vencida</div><div class="value" style="font-size:15px;">${money(res.cartera_vencida)} <span style="font-size:10px;color:var(--text-dim);">(${pctVencida}%)</span></div></div>
           <div class="kpi" style="padding:10px;"><div class="label" style="font-size:9px;">KPI Cartera</div><div class="value" style="font-size:15px;color:${colorKpiCart};">${res.kpi_cartera}%</div></div>
@@ -476,7 +509,7 @@ let MARGEN_MES_DESDE = null;
 let MARGEN_MES_HASTA = null;
 
 function poblarSelectMesesGenerico(idDesde, idHasta) {
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const dSel = document.getElementById(idDesde);
   const hSel = document.getElementById(idHasta);
   if (!dSel || !hSel) return;
@@ -503,12 +536,12 @@ let MARGEN_SUCURSAL_SEL = [];
 async function loadMargen() {
   const el = document.getElementById('view-margen');
   el.innerHTML = '<div class="loading">Cargando margen...</div>';
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const mesDesde = MARGEN_MES_DESDE || 1;
   const mesHasta = MARGEN_MES_HASTA || mesActual;
 
   const r = await rpc('dash_margen', {
-    p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026,
+    p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO,
     p_kam: MARGEN_KAM_SEL.length ? MARGEN_KAM_SEL : null,
     p_cliente: MARGEN_CLIENTE_SEL.length ? MARGEN_CLIENTE_SEL : null,
     p_sucursal: MARGEN_SUCURSAL_SEL.length ? MARGEN_SUCURSAL_SEL : null
@@ -598,11 +631,11 @@ function colorDsoValor(dso) {
 async function loadDso() {
   const el = document.getElementById('view-dso');
   el.innerHTML = '<div class="loading">Cargando DSO...</div>';
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const mesDesde = DSO_MES_DESDE || mesActual;
   const mesHasta = DSO_MES_HASTA || mesActual;
 
-  const r = await rpc('dash_dso', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026 });
+  const r = await rpc('dash_dso', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO });
   if (!r.ok) { el.innerHTML = `<div class="loading">${r.error || 'Error al cargar'}</div>`; return; }
 
   const g = r.general || {};
@@ -643,7 +676,7 @@ async function loadDso() {
 async function loadOkrKam() {
   const el = document.getElementById('view-okrkam');
   el.innerHTML = '<div class="loading">Cargando OKR KAM...</div>';
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const opcionesMeses = MESES.slice(0, mesActual).map((m, i) => ({ value: String(i + 1), label: m }));
   // Colaborador con un solo KAM asignado: fijar vista individual directamente (misma visual que Admin ve al entrar a un KAM específico).
   // Colaborador con varios KAM asignados (ej. auxiliares): se queda en la vista resumen, pero acotada a los suyos (ver kams_disponibles más abajo).
@@ -660,7 +693,7 @@ async function renderOkrKam(el, opcionesMeses, mesActual) {
   const mesHasta = mesesAct[mesesAct.length - 1];
   const label = mesesAct.map(m => MESES[m-1]).join(', ');
 
-  const r = await rpc('dash_okr_kam', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026, p_kam: OKRKAM_KAM });
+  const r = await rpc('dash_okr_kam', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO, p_kam: OKRKAM_KAM });
   if (!r.ok) { el.innerHTML = `<div class="loading">${r.error || 'Sin acceso.'}</div>`; return; }
 
   const presupuesto = r.presupuesto || [];
@@ -841,7 +874,7 @@ async function renderOkrKam(el, opcionesMeses, mesActual) {
     // 1. Ventas por KAM por mes
     html += tablaMensualPorKam('Ventas por KAM (facturado, por mes)', ventasPorMes, 'facturado', true, false);
 
-    // 2. Crecimiento de cada KAM por mes (vs 2025 usando dash_historico vía tipo_a no aplica aquí; usamos % cumplimiento presupuesto como proxy de crecimiento mensual real)
+    // 2. Crecimiento de cada KAM por mes (vs ${ANIO-1} usando dash_historico vía tipo_a no aplica aquí; usamos % cumplimiento presupuesto como proxy de crecimiento mensual real)
     html += `<div class="card" style="margin-top:16px;"><h2>1 · % Cumplimiento de Presupuesto por KAM (por mes)</h2><div style="overflow-x:auto;"><table><tr><th>KAM</th>`;
     mesesAct.forEach(m => html += `<th class="num">${MESES[m-1]}</th>`);
     html += `<th class="num" style="color:var(--neon);">Promedio</th></tr>`;
@@ -880,7 +913,7 @@ async function renderOkrKam(el, opcionesMeses, mesActual) {
 
     // 3. Crecimiento Tipo A por KAM por mes (Carlos Gómez no tiene clientes Tipo A asignados)
     const kamsTipoA = kamsDisponibles.filter(k => k !== 'GOMEZ RODRIGUEZ CARLOS ANDRES');
-    html += `<div class="card" style="margin-top:16px;"><h2>2 · Crecimiento Clientes Tipo A por KAM (% vs 2025, por mes)</h2><div style="overflow-x:auto;"><table><tr><th>KAM</th>`;
+    html += `<div class="card" style="margin-top:16px;"><h2>2 · Crecimiento Clientes Tipo A por KAM (% vs ${ANIO-1}, por mes)</h2><div style="overflow-x:auto;"><table><tr><th>KAM</th>`;
     mesesAct.forEach(m => html += `<th class="num">${MESES[m-1]}</th>`);
     html += `<th class="num" style="color:var(--neon);">Promedio</th></tr>`;
     let totV26TipoA = {}, totV25TipoA = {}; mesesAct.forEach(m => { totV26TipoA[m]=0; totV25TipoA[m]=0; });
@@ -1007,7 +1040,7 @@ async function renderOkrKam(el, opcionesMeses, mesActual) {
     </div>
     <div class="kpis">
       <div class="kpi"><div class="label">Facturado / Presupuesto</div><div class="value" style="font-size:16px;">${money(p.facturado||0)} / ${money(p.presupuesto||0)}</div></div>
-      <div class="kpi"><div class="label">Tipo A: ${label} 2026 vs 2025</div><div class="value" style="font-size:16px;">${money(t.venta2026||0)} / ${money(t.venta2025||0)}</div></div>
+      <div class="kpi"><div class="label">Tipo A: ${label} ${ANIO} vs ${ANIO-1}</div><div class="value" style="font-size:16px;">${money(t.venta2026||0)} / ${money(t.venta2025||0)}</div></div>
       <div class="kpi"><div class="label">Clientes Nuevos vs Meta</div><div class="value" style="font-size:16px;">${money(cnTotal)} / ${money(metaCN)}</div></div>
     </div>
   </div>`;
@@ -1070,7 +1103,7 @@ async function renderOkrKam(el, opcionesMeses, mesActual) {
       const mesSel = parseInt(document.getElementById('okrkamCierreMes').value);
       const estadoEl = document.getElementById('okrkamCierreEstado');
       btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando...';
-      const res = await rpc('dash_okr_kam_guardar_cierre', { p_token: TOKEN, p_anio: 2026, p_mes: mesSel });
+      const res = await rpc('dash_okr_kam_guardar_cierre', { p_token: TOKEN, p_anio: ANIO, p_mes: mesSel });
       if (res.ok) {
         estadoEl.textContent = `✅ Cierre guardado (${res.filas} KAM)`;
         estadoEl.style.color = '#4ade80';
@@ -1094,7 +1127,7 @@ let OKR_MES = [];
 async function loadOkr() {
   const el = document.getElementById('view-okr');
   el.innerHTML = '<div class="loading">Cargando OKR...</div>';
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const opcionesMeses = MESES.slice(0, mesActual).map((m, i) => ({ value: String(i + 1), label: m }));
   await renderOkr(el, opcionesMeses, mesActual);
 }
@@ -1109,9 +1142,9 @@ async function renderOkr(el, opcionesMeses, mesActual) {
   // Recargar RPCs con rango correcto
   const [rOkr, rPres, rCrec, rCristian] = await Promise.all([
     rpc('dash_okr_leer', { p_token: TOKEN }),
-    rpc('dash_okr_presupuesto_rango', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026 }),
+    rpc('dash_okr_presupuesto_rango', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO }),
     rpc('dash_crecimiento_anual', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta }),
-    rpc('dash_okr_cristian', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: 2026 })
+    rpc('dash_okr_cristian', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta, p_anio: ANIO })
   ]);
 
   const kpis = rOkr.ok ? (rOkr.kpis || []) : [];
@@ -1146,8 +1179,8 @@ async function renderOkr(el, opcionesMeses, mesActual) {
 
   // Variables compartidas
   const anios = rCrec.ok ? (rCrec.por_anio || []) : [];
-  const a2026 = anios.find(a => a.anio === 2026) || {};
-  const a2025 = anios.find(a => a.anio === 2025) || {};
+  const a2026 = anios.find(a => a.anio === ANIO) || {};
+  const a2025 = anios.find(a => a.anio === ANIO - 1) || {};
   const ventaEq = totalFacturado || a2026.venta || 0;
   const venta25Eq = a2025.venta || 0;
   const deltaEq = ventaEq - venta25Eq;
@@ -1161,27 +1194,27 @@ async function renderOkr(el, opcionesMeses, mesActual) {
   html += `<div class="card" style="margin-bottom:16px;">
     <h2 style="color:var(--neon);">Game Changer · Estefany Perez — zona Cristian Arismendy (${label})</h2>
     <div class="kpis" style="margin-bottom:16px;">
-      <div class="kpi"><div class="label">Ventas ${label} 2026</div><div class="value">${money(v2026c)}</div></div>
-      <div class="kpi"><div class="label">% Cumplimiento 2026</div><div class="value" style="color:${colorCumplC};">${cumplPctC !== null ? cumplPctC+'%' : '—'}</div></div>
-      <div class="kpi"><div class="label">Crecimiento vs 2025 $</div><div class="value" style="color:${colorC};">${deltaC>=0?'+':''}${money(deltaC)}</div></div>
-      <div class="kpi"><div class="label">Crecimiento vs 2025 %</div><div class="value" style="color:${colorC};">${pctC>=0?'+':''}${pctC}%</div></div>
+      <div class="kpi"><div class="label">Ventas ${label} ${ANIO}</div><div class="value">${money(v2026c)}</div></div>
+      <div class="kpi"><div class="label">% Cumplimiento ${ANIO}</div><div class="value" style="color:${colorCumplC};">${cumplPctC !== null ? cumplPctC+'%' : '—'}</div></div>
+      <div class="kpi"><div class="label">Crecimiento vs ${ANIO-1} $</div><div class="value" style="color:${colorC};">${deltaC>=0?'+':''}${money(deltaC)}</div></div>
+      <div class="kpi"><div class="label">Crecimiento vs ${ANIO-1} %</div><div class="value" style="color:${colorC};">${pctC>=0?'+':''}${pctC}%</div></div>
     </div>
-    ${okrGraficaBarrasCristian('Ventas Estefany Perez (zona) 2025 vs 2026', porMesCristian, mesesAct)}
+    ${okrGraficaBarrasCristian(`Ventas Estefany Perez (zona) ${ANIO-1} vs ${ANIO}`, porMesCristian, mesesAct)}
   </div>`;
 
   // ── FACTURADO POR AÑO ─────────────────────────────────────
   html += `<div class="card" style="margin-bottom:16px;">
-    ${okrGraficaAnual('Facturado por año · 2023–2026', anios)}
+    ${okrGraficaAnual(`Facturado por año · 2023–${ANIO}`, anios)}
   </div>`;
 
   // ── COMERCIAL ─────────────────────────────────────────────
   html += `<div class="card" style="margin-bottom:16px;">
     <h2 style="color:var(--neon);">Comercial · Equipo BRK (${label})</h2>
     <div class="kpis" style="margin-bottom:16px;">
-      <div class="kpi"><div class="label">Ventas ${label} 2026</div><div class="value">${money(ventaEq)}</div></div>
+      <div class="kpi"><div class="label">Ventas ${label} ${ANIO}</div><div class="value">${money(ventaEq)}</div></div>
       <div class="kpi"><div class="label">% Cumplimiento</div><div class="value" style="color:${colorCumplEq};">${cumplEq !== null ? cumplEq+'%' : '—'}</div></div>
-      <div class="kpi"><div class="label">Crecimiento vs 2025 $</div><div class="value" style="color:${colorEq};">${deltaEq>=0?'+':''}${money(deltaEq)}</div></div>
-      <div class="kpi"><div class="label">Crecimiento vs 2025 %</div><div class="value" style="color:${colorEq};">${pctEq>=0?'+':''}${pctEq}%</div></div>
+      <div class="kpi"><div class="label">Crecimiento vs ${ANIO-1} $</div><div class="value" style="color:${colorEq};">${deltaEq>=0?'+':''}${money(deltaEq)}</div></div>
+      <div class="kpi"><div class="label">Crecimiento vs ${ANIO-1} %</div><div class="value" style="color:${colorEq};">${pctEq>=0?'+':''}${pctEq}%</div></div>
       <div class="kpi"><div class="label">${faltanteEq<=0?'Sobre-cumplimiento':'Faltante'}</div><div class="value" style="color:${faltanteEq<=0?'#4ade80':'#ff6b6b'};">${faltanteEq<=0?'+':''}${money(Math.abs(faltanteEq))}</div></div>
     </div>
     ${okrGraficaVentasVsPresupuesto('Ventas vs Presupuesto por mes', rCrec, rPres, mesesAct)}
@@ -1223,7 +1256,7 @@ async function renderOkr(el, opcionesMeses, mesActual) {
       const valI = (id) => { const i = row.querySelector(`[data-field="${id}"]`); return i && i.value !== '' ? parseInt(i.value) : null; };
       btn.textContent = '...';
       const r = await rpc('dash_okr_guardar_kpi', {
-        p_token: TOKEN, p_anio: 2026, p_mes: mes,
+        p_token: TOKEN, p_anio: ANIO, p_mes: mes,
         p_ebitda_directo_real: val('ebitda_directo_real'),
         p_ebitda_directo_obj_pesos: val('ebitda_directo_obj_pesos'),
         p_ebitda_neto_real: val('ebitda_neto_real'),
@@ -1271,10 +1304,10 @@ function okrGraficaBarrasCristian(titulo, porMes, meses) {
     const h26 = Math.max(30, Math.round((d.v2026 / maxV) * maxH));
     return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;min-width:90px;">
       <div style="display:flex;align-items:flex-end;gap:6px;height:${maxH}px;">
-        <div style="width:38px;height:${h25}px;background:#596B63;border-radius:3px 3px 0 0;position:relative;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;" title="2025: ${fmt(d.v2025)}">
+        <div style="width:38px;height:${h25}px;background:#596B63;border-radius:3px 3px 0 0;position:relative;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;" title="${ANIO-1}: ${fmt(d.v2025)}">
           <span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:9px;color:#fff;font-weight:700;padding:3px 0;white-space:nowrap;">${fmt(d.v2025)}</span>
         </div>
-        <div style="width:38px;height:${h26}px;background:var(--neon);border-radius:3px 3px 0 0;position:relative;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;" title="2026: ${fmt(d.v2026)}">
+        <div style="width:38px;height:${h26}px;background:var(--neon);border-radius:3px 3px 0 0;position:relative;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;" title="${ANIO}: ${fmt(d.v2026)}">
           <span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:9px;color:#1a1a1a;font-weight:700;padding:3px 0;white-space:nowrap;">${fmt(d.v2026)}</span>
         </div>
       </div>
@@ -1284,8 +1317,8 @@ function okrGraficaBarrasCristian(titulo, porMes, meses) {
   return `<div style="margin-bottom:16px;">
     <div style="font-size:12px;color:var(--silver);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">${titulo}</div>
     <div style="display:flex;gap:16px;margin-bottom:6px;font-size:11px;">
-      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:#596B63;border-radius:2px;display:inline-block;"></span>2025</span>
-      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:var(--neon);border-radius:2px;display:inline-block;"></span>2026</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:#596B63;border-radius:2px;display:inline-block;"></span>${ANIO-1}</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:var(--neon);border-radius:2px;display:inline-block;"></span>${ANIO}</span>
     </div>
     <div style="display:flex;gap:8px;align-items:flex-end;overflow-x:auto;padding-bottom:4px;">${bars}</div>
   </div>`;
@@ -1320,8 +1353,8 @@ function okrGraficaBarras(titulo, crec, meses, conEquipo) {
   return `<div style="margin-bottom:16px;">
     <div style="font-size:12px;color:var(--silver);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">${titulo}</div>
     <div style="display:flex;gap:16px;margin-bottom:6px;font-size:11px;">
-      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:#596B63;border-radius:2px;display:inline-block;"></span>2025</span>
-      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:var(--neon);border-radius:2px;display:inline-block;"></span>2026</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:#596B63;border-radius:2px;display:inline-block;"></span>${ANIO-1}</span>
+      <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:12px;background:var(--neon);border-radius:2px;display:inline-block;"></span>${ANIO}</span>
     </div>
     <div style="display:flex;gap:6px;align-items:flex-end;overflow-x:auto;padding-bottom:4px;">${bars}</div>
   </div>`;
@@ -1329,19 +1362,20 @@ function okrGraficaBarras(titulo, crec, meses, conEquipo) {
 
 function okrGraficaAnual(titulo, anios) {
   if (!anios.length) return '';
-  const a2026 = anios.find(a => a.anio === 2026) || {};
+  const a2026 = anios.find(a => a.anio === ANIO) || {};
   const maxV = Math.max(...anios.map(a => a.venta || 0), 1);
   const maxH = 180;
   const fmt = v => '$' + Math.round(v).toLocaleString('es-CO');
-  const colores = { 2023: '#596B63', 2024: '#596B63', 2025: '#596B63', 2026: 'var(--neon)' };
+  const colores = { [ANIO]: 'var(--neon)' };
+  const colorAnio = y => colores[y] || '#596B63';
   let bars = anios.map(a => {
     const h = Math.max(30, Math.round((a.venta / maxV) * maxH));
-    const vs2026 = (a2026.venta && a.anio !== 2026)
+    const vs2026 = (a2026.venta && a.anio !== ANIO)
       ? Math.round(((a2026.venta - a.venta) / a.venta) * 100) : null;
     const colorVs = vs2026 === null ? 'var(--neon)' : vs2026 >= 0 ? '#4ade80' : '#ff6b6b';
-    const txtColor = a.anio === 2026 ? '#1a1a1a' : '#fff';
+    const txtColor = a.anio === ANIO ? '#1a1a1a' : '#fff';
     return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;min-width:80px;">
-      ${vs2026 !== null ? `<span style="font-size:10px;color:${colorVs};font-weight:700;">${vs2026>=0?'+':''}${vs2026}% vs 2026</span>` : '<span style="font-size:10px;color:var(--neon);font-weight:700;">2026</span>'}
+      ${vs2026 !== null ? `<span style="font-size:10px;color:${colorVs};font-weight:700;">${vs2026>=0?'+':''}${vs2026}% vs ${ANIO}</span>` : `<span style="font-size:10px;color:var(--neon);font-weight:700;">${ANIO}</span>`}
       <div style="width:60px;height:${h}px;background:${colores[a.anio]||'#596B63'};border-radius:3px 3px 0 0;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;" title="${a.anio}: ${fmt(a.venta)}">
         <span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:9px;color:${txtColor};font-weight:700;padding:3px 0;white-space:nowrap;">${fmt(a.venta)}</span>
       </div>
@@ -1506,7 +1540,7 @@ function okrTablaKam(crec, pres) {
     html += `<tr><td>${esc(titleCase(k.vendedor))}</td><td class="num money" data-val="${k.facturado||0}">${money(k.facturado||0)}</td><td class="num money" data-val="${k.presupuesto||0}">${money(k.presupuesto||0)}</td><td class="num" data-val="${pct||0}" style="color:${color};font-weight:700;">${pct!==null?pct+'%':'—'}</td></tr>`;
   });
   html += `</table></div>`;
-  html += `<div><h3 style="font-size:12px;color:var(--silver);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Crecimiento por KAM</h3><table data-no-sort><tr><th>KAM</th><th class="num">2025</th><th class="num">2026</th><th class="num">Δ%</th></tr>`;
+  html += `<div><h3 style="font-size:12px;color:var(--silver);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Crecimiento por KAM</h3><table data-no-sort><tr><th>KAM</th><th class="num">${ANIO-1}</th><th class="num">${ANIO}</th><th class="num">Δ%</th></tr>`;
   porKam.sort((a,b)=>b.crecimiento_pesos-a.crecimiento_pesos).forEach(k => {
     const color = k.crecimiento_pct>=0?'#4ade80':'#ff6b6b';
     const pct = Math.round(Number(k.crecimiento_pct));
@@ -1570,16 +1604,16 @@ async function loadEjecutivo() {
 
   let html = `<div class="kpis">
     <div class="kpi"><div class="label">Presupuesto anual AFL</div><div class="value">${money(totalPpto)}</div></div>
-    <div class="kpi"><div class="label">Venta acumulada 2026</div><div class="value">${money(totalReal)}</div></div>
+    <div class="kpi"><div class="label">Venta acumulada ${ANIO}</div><div class="value">${money(totalReal)}</div></div>
     <div class="kpi"><div class="label">Cumplimiento</div><div class="value">${cumplPct}%</div></div>
-    <div class="kpi"><div class="label">% Crecimiento vs 2025</div><div class="value" style="color:${(resumen.pct_crecimiento_2025||0)>=0?'#4ade80':'#ff6b6b'};">${resumen.pct_crecimiento_2025>=0?'+':''}${resumen.pct_crecimiento_2025||0}%</div></div>
+    <div class="kpi"><div class="label">% Crecimiento vs ${ANIO-1}</div><div class="value" style="color:${(resumen.pct_crecimiento_2025||0)>=0?'#4ade80':'#ff6b6b'};">${resumen.pct_crecimiento_2025>=0?'+':''}${resumen.pct_crecimiento_2025||0}%</div></div>
 
     <div class="kpi"><div class="label">% Aliados Tipo A</div><div class="value">${resumen.pct_aliados_tipo_a||0}%</div></div>
     <div class="kpi"><div class="label">Clientes activos 90d</div><div class="value">${resumen.clientes_activos_90d||0} / ${resumen.clientes_totales_2026||0}</div></div>
   </div>`;
 
   // Cuadro de cumplimiento por KAM en el periodo seleccionado, semaforizado
-  html += `<div class="card"><h2>Cumplimiento por KAM · ${MESES[mesDesde-1]} a ${MESES[mesHasta-1]} 2026</h2>
+  html += `<div class="card"><h2>Cumplimiento por KAM · ${MESES[mesDesde-1]} a ${MESES[mesHasta-1]} ${ANIO}</h2>
     <table><tr><th>KAM</th><th class="num">Facturado</th><th class="num">Debería llevar</th><th class="num">Faltante</th><th class="num">% Cumplimiento</th></tr>`;
   (cumplPeriodo.data || []).forEach(k => {
     const pct = k.presupuesto_periodo ? Math.round((k.venta_real / k.presupuesto_periodo) * 100) : 0;
@@ -1626,10 +1660,10 @@ async function loadEjecutivo() {
   const crec = await rpc('dash_crecimiento_anual', { p_token: TOKEN, p_mes_desde: mesDesde, p_mes_hasta: mesHasta });
   if (crec.ok) {
     const anios = crec.por_anio || [];
-    const anio2026 = anios.find(a => a.anio === 2026);
+    const anio2026 = anios.find(a => a.anio === ANIO);
 
     // 1. Crecimiento por KAM
-    html += `<div class="card"><h2>Crecimiento por KAM (${MESES[mesDesde-1]}-${MESES[mesHasta-1]} 2025 vs 2026)</h2><table><tr><th>KAM</th><th class="num">2025</th><th class="num">2026</th><th class="num">Δ $</th><th class="num">Δ %</th></tr>`;
+    html += `<div class="card"><h2>Crecimiento por KAM (${MESES[mesDesde-1]}-${MESES[mesHasta-1]} ${ANIO-1} vs ${ANIO})</h2><table><tr><th>KAM</th><th class="num">${ANIO-1}</th><th class="num">${ANIO}</th><th class="num">Δ $</th><th class="num">Δ %</th></tr>`;
     (crec.por_kam || []).sort((a,b) => b.crecimiento_pesos - a.crecimiento_pesos).forEach(k => {
       const color = k.crecimiento_pct >= 0 ? '#4ade80' : '#ff6b6b';
       const pct = Math.round(Number(k.crecimiento_pct));
@@ -1646,11 +1680,11 @@ async function loadEjecutivo() {
     html += '</table></div>';
 
     // 2. Venta acumulada por año
-    html += `<div class="card"><h2>Facturado acumulado ${MESES[mesDesde-1]}-${MESES[mesHasta-1]} por año</h2><table><tr><th>Año</th><th class="num">Facturado</th><th class="num">% vs. año anterior</th><th class="num">% vs. 2026</th></tr>`;
+    html += `<div class="card"><h2>Facturado acumulado ${MESES[mesDesde-1]}-${MESES[mesHasta-1]} por año</h2><table><tr><th>Año</th><th class="num">Facturado</th><th class="num">% vs. año anterior</th><th class="num">% vs. ${ANIO}</th></tr>`;
     anios.forEach((a, i) => {
       const prev = anios[i-1];
       const vsAnterior = prev ? Math.round(((a.venta - prev.venta) / prev.venta) * 100) : null;
-      const vs2026 = (anio2026 && a.anio !== 2026) ? Math.round(((anio2026.venta - a.venta) / a.venta) * 100) : null;
+      const vs2026 = (anio2026 && a.anio !== ANIO) ? Math.round(((anio2026.venta - a.venta) / a.venta) * 100) : null;
       const colorAnterior = vsAnterior === null ? 'var(--text-dim)' : (vsAnterior >= 0 ? '#4ade80' : '#ff6b6b');
       const colorVs2026 = vs2026 === null ? 'var(--text-dim)' : (vs2026 >= 0 ? '#4ade80' : '#ff6b6b');
       html += `<tr><td>${a.anio}</td><td class="num money">${money(a.venta)}</td>
@@ -1662,14 +1696,15 @@ async function loadEjecutivo() {
     // 3. Facturado por mes 2023-2026
     const porMesAnio = crec.por_mes_anio || [];
     if (porMesAnio.length) {
-      html += `<div class="card"><h2>Facturado por mes · 2023 – 2026</h2><table data-no-sort><tr><th>Mes</th><th class="num">2023</th><th class="num">2024</th><th class="num">2025</th><th class="num">2026</th></tr>`;
+      const ys = []; for (let y = 2023; y <= ANIO; y++) ys.push(y);
+      html += `<div class="card"><h2>Facturado por mes · 2023 – ${ANIO}</h2><table data-no-sort><tr><th>Mes</th>${ys.map(y => `<th class="num">${y}</th>`).join('')}</tr>`;
       const MESES_TODOS = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
-      let tot23=0,tot24=0,tot25=0,tot26=0;
+      const tots = {}; ys.forEach(y => tots[y] = 0);
       porMesAnio.forEach(m => {
-        tot23+=m.v2023||0; tot24+=m.v2024||0; tot25+=m.v2025||0; tot26+=m.v2026||0;
-        html += `<tr><td>${MESES_TODOS[(m.mes_num||m.mes)-1]}</td><td class="num money">${m.v2023?money(m.v2023):'—'}</td><td class="num money">${m.v2024?money(m.v2024):'—'}</td><td class="num money">${m.v2025?money(m.v2025):'—'}</td><td class="num money">${m.v2026?money(m.v2026):'—'}</td></tr>`;
+        ys.forEach(y => { tots[y] += m['v' + y] || 0; });
+        html += `<tr><td>${MESES_TODOS[(m.mes_num||m.mes)-1]}</td>${ys.map(y => `<td class="num money">${m['v' + y] ? money(m['v' + y]) : '—'}</td>`).join('')}</tr>`;
       });
-      html += `<tr class="fila-total"><td>TOTAL</td><td class="num money">${money(tot23)}</td><td class="num money">${money(tot24)}</td><td class="num money">${money(tot25)}</td><td class="num money">${money(tot26)}</td></tr>`;
+      html += `<tr class="fila-total"><td>TOTAL</td>${ys.map(y => `<td class="num money">${money(tots[y])}</td>`).join('')}</tr>`;
       html += '</table></div>';
     }
   }
@@ -1795,7 +1830,7 @@ async function cargarTipoAExtra(data, kam, cliente, sucursal) {
   if (r.ok && tablaCard) {
     const rows = r.data || [];
     const totalGrupo2026 = rows.reduce((s,c) => s + (c.venta2026||0), 0);
-    let html = `<h2>Comparativo Ene-${MESES[r.mes_corte-1]} 2025 vs 2026 por sucursal</h2><table><tr><th>Sucursal</th><th class="num">Venta 2025</th><th class="num">Venta 2026</th><th class="num">% del total 2026</th><th class="num">Diferencia $</th><th class="num">Crecimiento %</th></tr>`;
+    let html = `<h2>Comparativo Ene-${MESES[r.mes_corte-1]} ${ANIO-1} vs ${ANIO} por sucursal</h2><table><tr><th>Sucursal</th><th class="num">Venta ${ANIO-1}</th><th class="num">Venta ${ANIO}</th><th class="num">% del total ${ANIO}</th><th class="num">Diferencia $</th><th class="num">Crecimiento %</th></tr>`;
     rows.forEach(c => {
       const color = (c.crecimiento_pct===null) ? 'var(--text-dim)' : (c.crecimiento_pct>=0 ? '#4ade80' : '#ff6b6b');
       const pctTxt = c.crecimiento_pct===null ? 'Nuevo' : (c.crecimiento_pct>=0?'+':'') + c.crecimiento_pct + '%';
@@ -1806,14 +1841,14 @@ async function cargarTipoAExtra(data, kam, cliente, sucursal) {
     tablaCard.innerHTML = html;
     habilitarOrdenTablas(tablaCard);
   } else if (tablaCard) {
-    tablaCard.innerHTML = '<h2>Comparativo 2025 vs 2026 por sucursal</h2><p style="color:var(--text-dim);font-size:12px;">No se pudo cargar la comparación.</p>';
+    tablaCard.innerHTML = `<h2>Comparativo ${ANIO-1} vs ${ANIO} por sucursal</h2><p style="color:var(--text-dim);font-size:12px;">No se pudo cargar la comparación.</p>`;
   }
 
   const tablaClienteCard = document.getElementById('tipoa-tabla-comparativa-cliente');
   if (rCliente.ok && tablaClienteCard) {
     const rows = rCliente.data || [];
     const totalGrupo2026 = rows.reduce((s,c) => s + (c.venta2026||0), 0);
-    let html = `<h2>Comparativo Ene-${MESES[rCliente.mes_corte-1]} 2025 vs 2026 por razón social</h2><table><tr><th>Cliente</th><th class="num">Venta 2025</th><th class="num">Venta 2026</th><th class="num">% del total 2026</th><th class="num">Diferencia $</th><th class="num">Crecimiento %</th></tr>`;
+    let html = `<h2>Comparativo Ene-${MESES[rCliente.mes_corte-1]} ${ANIO-1} vs ${ANIO} por razón social</h2><table><tr><th>Cliente</th><th class="num">Venta ${ANIO-1}</th><th class="num">Venta ${ANIO}</th><th class="num">% del total ${ANIO}</th><th class="num">Diferencia $</th><th class="num">Crecimiento %</th></tr>`;
     rows.forEach(c => {
       const color = (c.crecimiento_pct===null) ? 'var(--text-dim)' : (c.crecimiento_pct>=0 ? '#4ade80' : '#ff6b6b');
       const pctTxt = c.crecimiento_pct===null ? 'Nuevo' : (c.crecimiento_pct>=0?'+':'') + c.crecimiento_pct + '%';
@@ -1824,7 +1859,7 @@ async function cargarTipoAExtra(data, kam, cliente, sucursal) {
     tablaClienteCard.innerHTML = html;
     habilitarOrdenTablas(tablaClienteCard);
   } else if (tablaClienteCard) {
-    tablaClienteCard.innerHTML = '<h2>Comparativo 2025 vs 2026 por razón social</h2><p style="color:var(--text-dim);font-size:12px;">No se pudo cargar la comparación.</p>';
+    tablaClienteCard.innerHTML = `<h2>Comparativo ${ANIO-1} vs ${ANIO} por razón social</h2><p style="color:var(--text-dim);font-size:12px;">No se pudo cargar la comparación.</p>`;
   }
 }
 
@@ -1840,8 +1875,8 @@ function renderTipoAGraficas(data) {
 
   const html = renderBarraFiltros([{ id: 'cliente', label: 'Cliente', valor: TIPOA_CLIENTE_SEL }]) +
   `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-bottom:16px;">
-    <div class="card"><h2>Razón Social vs Total 2026 (clic para filtrar, varios a la vez)</h2>${barrasHorizontales(clientesOrdenados, 'cliente', 'total', '#F1FE34', 'ta-bar-cliente', TIPOA_CLIENTE_SEL)}</div>
-    <div class="card"><h2>Sucursal vs Total 2026 ${(TIPOA_CLIENTE_SEL&&TIPOA_CLIENTE_SEL.length) ? '— ' + TIPOA_CLIENTE_SEL.map(c=>esc(c)).join(', ') : ''}</h2>${barrasHorizontales(sucursalesOrdenadas, 'sucursal_despacho', 'total', '#ff9f43', '')}</div>
+    <div class="card"><h2>Razón Social vs Total ${ANIO} (clic para filtrar, varios a la vez)</h2>${barrasHorizontales(clientesOrdenados, 'cliente', 'total', '#F1FE34', 'ta-bar-cliente', TIPOA_CLIENTE_SEL)}</div>
+    <div class="card"><h2>Sucursal vs Total ${ANIO} ${(TIPOA_CLIENTE_SEL&&TIPOA_CLIENTE_SEL.length) ? '— ' + TIPOA_CLIENTE_SEL.map(c=>esc(c)).join(', ') : ''}</h2>${barrasHorizontales(sucursalesOrdenadas, 'sucursal_despacho', 'total', '#ff9f43', '')}</div>
   </div>
   <div class="card" id="tipoa-tabla-comparativa"><div class="loading">Cargando comparativo...</div></div>
   <div class="card" id="tipoa-tabla-comparativa-cliente"><div class="loading">Cargando comparativo...</div></div>`;
@@ -1879,7 +1914,7 @@ async function loadTipoA(kam, cliente, sucursal, mes) {
   const total = data.reduce((s,c) => s + (c.total||0), 0);
 
   const fFiltros = r.filtros || {};
-  const opcionesMeses = MESES.slice(0, new Date().getMonth()+1).map((m,i) => ({ value: String(i+1), label: m }));
+  const opcionesMeses = MESES.slice(0, mesMaxAnio()).map((m,i) => ({ value: String(i+1), label: m }));
   const opcionesKam = (fFiltros.kams||[]).slice().sort().map(k => ({ value: k, label: titleCase(k) }));
   const opcionesCliente = (fFiltros.clientes||[]).slice().sort().map(c => ({ value: c, label: titleCase(c) }));
   const opcionesSucursal = (fFiltros.sucursales||[]).slice().sort().map(s => ({ value: s, label: s }));
@@ -1939,7 +1974,7 @@ async function loadTipoA(kam, cliente, sucursal, mes) {
     const clave = d.cliente+'|||'+d.sucursal_despacho+'|||'+d.vendedor;
     promedioSucMap[clave] = conVenta.length ? conVenta.reduce((s,m)=>s+mesesSuc[m],0)/conVenta.length : 0;
   });
-  html += '<div class="card"><h2>Aliados Tipo A (lista fija de 9 clientes) — ' + data.length + ' sucursales</h2><table><tr><th>Cliente</th><th>Sucursal</th><th>Vendedor</th><th class="num">Total 2026</th><th class="num">Promedio</th><th class="num">% del total</th></tr>';
+  html += '<div class="card"><h2>Aliados Tipo A (lista fija de 9 clientes) — ' + data.length + ' sucursales</h2><table><tr><th>Cliente</th><th>Sucursal</th><th>Vendedor</th><th class="num">Total ' + ANIO + '</th><th class="num">Promedio</th><th class="num">% del total</th></tr>';
   data.forEach(c => {
     const pctFila = total ? Math.round(((c.total||0)/total)*1000)/10 : 0;
     const clave = c.cliente+'|||'+c.sucursal_despacho+'|||'+c.vendedor;
@@ -2030,7 +2065,7 @@ function renderSegmentacionTabla() {
   if (SEGMENTACION_DIAS === 'naranja') filtrados = filtrados.filter(c => (c.dias_sin_compra||0) >= 30 && (c.dias_sin_compra||0) <= 59);
   if (SEGMENTACION_DIAS === 'rojo') filtrados = filtrados.filter(c => (c.dias_sin_compra||0) >= 60);
   html += `<div class="card"><h2>Detalle por sucursal</h2>
-    <table><tr><th>Cliente</th><th>Sucursal</th><th>Segmento</th><th>Vendedor</th><th>Ciudad</th><th class="num">Total 2026</th><th class="num">% del total</th><th class="num">Días sin comprar</th></tr>`;
+    <table><tr><th>Cliente</th><th>Sucursal</th><th>Segmento</th><th>Vendedor</th><th>Ciudad</th><th class="num">Total ${ANIO}</th><th class="num">% del total</th><th class="num">Días sin comprar</th></tr>`;
   filtrados.forEach(c => {
     const pctFila = totalGeneral ? Math.round(((c.total||0)/totalGeneral)*1000)/10 : 0;
     const dias = c.dias_sin_compra||0;
@@ -2075,7 +2110,7 @@ async function loadSegmentacion() {
 
 const MESES_DISPONIBLES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 function optMeses(mesSel) {
-  const mesActualReal = new Date().getMonth() + 1;
+  const mesActualReal = mesMaxAnio();
   let out = `<option value="">Todos los meses</option>`;
   for (let m = 1; m <= mesActualReal; m++) out += `<option value="${m}" ${String(m)===String(mesSel)?'selected':''}>${MESES_DISPONIBLES[m-1]}</option>`;
   return out;
@@ -2111,7 +2146,7 @@ async function loadTicket(kam, cliente, sucursal, mes) {
   }
 
   const fFiltros = r.filtros || {};
-  const opcionesMeses = MESES.slice(0, new Date().getMonth()+1).map((m,i) => ({ value: String(i+1), label: m }));
+  const opcionesMeses = MESES.slice(0, mesMaxAnio()).map((m,i) => ({ value: String(i+1), label: m }));
   const opcionesKam = (fFiltros.kams||[]).slice().sort().map(k => ({ value: k, label: titleCase(k) }));
   const opcionesCliente = (fFiltros.clientes||[]).slice().sort().map(c => ({ value: c, label: titleCase(c) }));
   const opcionesSucursal = (fFiltros.sucursales||[]).slice().sort().map(s => ({ value: s, label: s }));
@@ -2219,7 +2254,7 @@ async function loadPortafolio(kam, cliente, sucursal, mes, marca) {
   if (!r.ok) { el.innerHTML = '<div class="loading">Sesión expirada.</div>'; return; }
 
   const fFiltros = r.filtros || {};
-  const opcionesMeses = MESES.slice(0, new Date().getMonth()+1).map((m,i) => ({ value: String(i+1), label: m }));
+  const opcionesMeses = MESES.slice(0, mesMaxAnio()).map((m,i) => ({ value: String(i+1), label: m }));
   const opcionesKam = (fFiltros.kams||[]).slice().sort().map(k => ({ value: k, label: titleCase(k) }));
   const opcionesCliente = (fFiltros.clientes||[]).slice().sort().map(c => ({ value: c, label: titleCase(c) }));
   const opcionesSucursal = (fFiltros.sucursales||[]).slice().sort().map(s => ({ value: s, label: s }));
@@ -2396,7 +2431,7 @@ async function loadPerdidos(kam) {
   html += '</table></div>';
 
   html += `<div class="card"><h2>Sin compras hace 60+ días — ${sinCompra.length} sucursales</h2>
-    <table><tr><th>Cliente</th><th>Sucursal</th><th>Vendedor</th><th>Ciudad</th><th class="num">Venta 2026</th><th class="num">Días sin comprar</th></tr>`;
+    <table><tr><th>Cliente</th><th>Sucursal</th><th>Vendedor</th><th>Ciudad</th><th class="num">Venta ${ANIO}</th><th class="num">Días sin comprar</th></tr>`;
   sinCompra.forEach(c => {
     html += `<tr><td>${esc(c.cliente)}</td><td>${esc(c.sucursal_despacho||'')}</td><td>${esc(titleCase(c.vendedor||''))}</td><td>${esc(c.ciudad||'')}</td><td class="num money">${money(c.total_2026)}</td><td class="num">${c.dias_sin_compra}</td></tr>`;
   });
@@ -3340,12 +3375,12 @@ function guardarExcluidasStorage(mes, arr) {
 
 async function loadTableroControl(mesParam) {
   const el = document.getElementById('view-tablerocontrol');
-  const mes = mesParam || TABLERO_MES || (new Date().getMonth() + 1);
+  const mes = mesParam || TABLERO_MES || (mesMaxAnio());
   TABLERO_MES = mes;
   el.innerHTML = '<div class="loading">Cargando tablero de control...</div>';
 
   const excluidas = await cargarExcluidas();
-  const r = await rpc('dash_tablero_control', { p_token: TOKEN, p_mes: parseInt(mes), p_anio: 2026, p_remisiones_excluidas: excluidas });
+  const r = await rpc('dash_tablero_control', { p_token: TOKEN, p_mes: parseInt(mes), p_anio: ANIO, p_remisiones_excluidas: excluidas });
   if (!r.ok) { el.innerHTML = '<div class="loading">Sesión expirada.</div>'; return; }
 
   const factTotal = (r.general.facturado||0) + (r.general.remisiones||0);
@@ -3943,7 +3978,7 @@ async function loadFacilitadores(mes, cliente, tipo, kam, facilitador, diaSemana
   if (!r.ok) { el.innerHTML = `<div class="loading">${r.error || 'Sesión expirada.'}</div>`; return; }
 
   const f = r.filtros || {};
-  const opcionesMeses = MESES.slice(0, new Date().getMonth()+1).map((m,i) => ({ value: String(i+1), label: m }));
+  const opcionesMeses = MESES.slice(0, mesMaxAnio()).map((m,i) => ({ value: String(i+1), label: m }));
   const opcionesCliente = (f.clientes||[]).slice().sort().map(c => ({ value: c, label: c }));
   const opcionesTipo = (f.tipos||[]).slice().sort().map(t => ({ value: t, label: t }));
 
@@ -4183,13 +4218,13 @@ async function loadClientes(mes, kam, cliente, sucursal, referencia, nroDocument
   if (!r.ok) { el.innerHTML = `<div class="loading">${r.error || 'Sesión expirada.'}</div>`; return; }
 
   const f = r.filtros || {};
-  const opcionesMeses = MESES.slice(0, new Date().getMonth()+1).map((m,i) => ({ value: String(i+1), label: m }));
+  const opcionesMeses = MESES.slice(0, mesMaxAnio()).map((m,i) => ({ value: String(i+1), label: m }));
   const opcionesKam = (f.kams||[]).slice().sort().map(k => ({ value: k, label: titleCase(k) }));
   const opcionesCliente = (f.clientes||[]).slice().sort().map(c => ({ value: c, label: titleCase(c) }));
   const opcionesSucursal = (f.sucursales||[]).slice().sort().map(s => ({ value: s, label: s }));
   const opcionesFamilia = (f.familias||[]).slice().sort().map(fam => ({ value: fam, label: fam }));
 
-  const mesActual = new Date().getMonth() + 1;
+  const mesActual = mesMaxAnio();
   const mesesFinalizados = meses => meses.filter(m => m < mesActual);
   const promedioCeldas = (itemMeses, listaMeses, esMoneda) => {
     const conVenta = listaMeses.filter(m => itemMeses[m] && itemMeses[m] > 0);
