@@ -3638,7 +3638,7 @@ async function loadMatrizPermisos() {
   if (!r.ok) { el.innerHTML = `<div style="color:#ff6b6b;">${r.error}</div>`; return; }
 
   const TABS_LABELS = {
-    okr: 'OKR', okrkam: 'OKR KAM', kam: 'KAM', ejecutivo: 'Directivo', margen: 'Margen', dso: 'DSO', tablerocontrol: 'Tablero de Control', ruta: 'Ruta 2027',
+    okr: 'OKR', okrkam: 'OKR KAM', kam: 'KAM', ejecutivo: 'Directivo', margen: 'Margen', dso: 'DSO', tablerocontrol: 'Tablero de Control', ruta: 'Ruta',
     remisiones: 'Remisiones', cartera: 'Cartera', recaudo: 'Recaudo', facilitadores: 'Facilitadores',
     nps: 'NPS', oportunidades: 'Oportunidades', tipoa: 'Aliados Tipo A', clientes: 'Clientes',
     segmentacion: 'Segmentación', perdidos: 'Recuperación', ticket: 'Ticket Promedio',
