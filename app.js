@@ -191,7 +191,7 @@ function aplicarRestriccionesRol() {
       // Fallback hardcodeado si no hay permisos en BD
       if (ROL === 'gerencia') oculto = TABS_SIN_ACCESO_GERENCIA.includes(tab.dataset.tab);
       if (ROL === 'logistica') oculto = !TABS_LOGISTICA.includes(tab.dataset.tab);
-      if (ROL === 'colaborador') oculto = tab.dataset.tab === 'okr' || tab.dataset.tab === 'nps' || tab.dataset.tab === 'margen' || tab.dataset.tab === 'dso';
+      if (ROL === 'colaborador') oculto = tab.dataset.tab === 'ruta' || tab.dataset.tab === 'okr' || tab.dataset.tab === 'nps' || tab.dataset.tab === 'margen' || tab.dataset.tab === 'dso';
       if (ROL === 'gerencia' && tab.dataset.tab === 'okrkam') oculto = true;
       if (ROL === 'logistica' && tab.dataset.tab === 'okrkam') oculto = true;
     }
@@ -228,6 +228,7 @@ async function loadTab(tab) {
   if (tab === 'planes') return loadPlanes();
   if (tab === 'remisiones') return loadRemisiones();
   if (tab === 'tablerocontrol') return loadTableroControl();
+  if (tab === 'ruta') return loadRuta();
   if (tab === 'cartera') return loadCartera();
   if (tab === 'recaudo') return loadRecaudo();
   if (tab === 'nps') return loadNps();
@@ -3637,7 +3638,7 @@ async function loadMatrizPermisos() {
   if (!r.ok) { el.innerHTML = `<div style="color:#ff6b6b;">${r.error}</div>`; return; }
 
   const TABS_LABELS = {
-    okr: 'OKR', okrkam: 'OKR KAM', kam: 'KAM', ejecutivo: 'Directivo', margen: 'Margen', dso: 'DSO', tablerocontrol: 'Tablero de Control',
+    okr: 'OKR', okrkam: 'OKR KAM', kam: 'KAM', ejecutivo: 'Directivo', margen: 'Margen', dso: 'DSO', tablerocontrol: 'Tablero de Control', ruta: 'Ruta 2027',
     remisiones: 'Remisiones', cartera: 'Cartera', recaudo: 'Recaudo', facilitadores: 'Facilitadores',
     nps: 'NPS', oportunidades: 'Oportunidades', tipoa: 'Aliados Tipo A', clientes: 'Clientes',
     segmentacion: 'Segmentación', perdidos: 'Recuperación', ticket: 'Ticket Promedio',
@@ -4789,4 +4790,194 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./service-worker.js').catch(() => {});
   });
+}
+
+// ======================= RUTA (pestaña Ruta 2027) =======================
+let RUTA_KAM_SEL = 'TOTAL';
+
+function rutaMesesCerrados() {
+  // Meses completos del año seleccionado: el mes en curso no cuenta para cumplimiento
+  if (ANIO < ANIO_ACTUAL) return 12;
+  if (ANIO > ANIO_ACTUAL) return 0;
+  return new Date().getMonth(); // enero=0 -> ningún mes cerrado todavía
+}
+
+function rutaFM(n) { return Math.round((n || 0) / 1e6).toLocaleString('es-CO'); }
+function rutaPct(n) { return (n >= 0 ? '+' : '') + n.toFixed(1).replace('.', ',') + '%'; }
+function rutaColor(p) { return p >= 100 ? '#4ade80' : (p >= 90 ? '#ff9f43' : '#ff6b6b'); }
+function rutaEstado(p) { return p >= 100 ? 'En ruta' : (p >= 90 ? 'Atención' : 'Fuera de ruta'); }
+function rutaSumar(a, desde, hasta, campo) {
+  let t = 0;
+  for (let i = desde; i < hasta; i++) t += (a[i] && a[i][campo]) || 0;
+  return t;
+}
+
+function rutaSerieTotal(kams) {
+  const meses = [];
+  for (let m = 0; m < 12; m++) {
+    meses.push({ mes: m + 1,
+      presupuesto: kams.reduce((s, k) => s + k.meses[m].presupuesto, 0),
+      venta: kams.reduce((s, k) => s + k.meses[m].venta, 0),
+      venta_prev: kams.reduce((s, k) => s + k.meses[m].venta_prev, 0) });
+  }
+  return meses;
+}
+
+function rutaGrafica(meses, n) {
+  const W = 900, H = 260, x0 = 54, x1 = 770, yb = 220, yt = 20;
+  const cum = c => { let t = 0; return meses.map(m => (t += m[c])); };
+  const cPres = cum('presupuesto'), cPrev = cum('venta_prev');
+  const c18 = (() => { let t = 0; return meses.map(m => (t += m.venta_prev * 1.18)); })();
+  const cReal = []; let t = 0;
+  for (let i = 0; i < n; i++) { t += meses[i].venta; cReal.push(t); }
+  const cumpl = n > 0 ? cReal[n - 1] / cPres[n - 1] : null;
+  const proy = cReal.slice();
+  if (n > 0) for (let i = n; i < 12; i++) proy.push((i === n ? cReal[n - 1] : proy[i - 1]) + meses[i].presupuesto * cumpl);
+  const mx = Math.max(cPres[11], c18[11], cPrev[11], proy.length ? proy[11] : 0, 1) * 1.05;
+  const X = i => x0 + (x1 - x0) * i / 11, Y = v => yb - (yb - yt) * v / mx;
+  const path = (a, len) => a.slice(0, len).map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join(' ');
+  const paso = Math.pow(10, Math.floor(Math.log10(mx / 4))) * (mx / 4 / Math.pow(10, Math.floor(Math.log10(mx / 4))) > 5 ? 5 : (mx / 4 / Math.pow(10, Math.floor(Math.log10(mx / 4))) > 2 ? 2 : 1));
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Acumulado del año contra la ruta"><title>Acumulado del año contra la ruta</title>`;
+  for (let v = 0; v <= mx; v += paso) s += `<line x1="${x0}" x2="${x1}" y1="${Y(v)}" y2="${Y(v)}" stroke="#596B63" stroke-width="0.5" opacity="0.5"/><text x="${x0 - 6}" y="${Y(v) + 4}" font-size="10" text-anchor="end" fill="#b9b9b0">${rutaFM(v)}</text>`;
+  MESES.forEach((m, i) => { s += `<text x="${X(i)}" y="${yb + 18}" font-size="10" text-anchor="middle" fill="#b9b9b0">${m}</text>`; });
+  s += `<path d="${path(cPrev, 12)}" fill="none" stroke="#9A979F" stroke-width="1.5"/>`;
+  s += `<path d="${path(c18, 12)}" fill="none" stroke="#ff9f43" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  s += `<path d="${path(cPres, 12)}" fill="none" stroke="#f1f1ec" stroke-width="2"/>`;
+  if (n > 0) {
+    s += `<path d="${path(proy, 12)}" fill="none" stroke="#F1FE34" stroke-width="2" stroke-dasharray="5 4"/>`;
+    s += `<path d="${path(cReal, n)}" fill="none" stroke="#F1FE34" stroke-width="3"/>`;
+  }
+  const etiq = [{ y: Y(cPres[11]), t: 'Meta ' + rutaFM(cPres[11]), c: '#f1f1ec' }, { y: Y(cPrev[11]), t: (ANIO - 1) + ': ' + rutaFM(cPrev[11]), c: '#9A979F' }];
+  etiq.push({ y: Y(c18[11]), t: '+18%: ' + rutaFM(c18[11]), c: '#ff9f43' });
+  if (n > 0) etiq.push({ y: Y(proy[11]), t: 'Proyección ' + rutaFM(proy[11]), c: '#F1FE34' });
+  etiq.sort((p, q) => p.y - q.y);
+  for (let i = 1; i < etiq.length; i++) if (etiq[i].y - etiq[i - 1].y < 15) etiq[i].y = etiq[i - 1].y + 15;
+  etiq.forEach(e => { s += `<text x="${x1 + 4}" y="${e.y + 4}" font-size="11" fill="${e.c}">${e.t}</text>`; });
+  s += '</svg>';
+  s += `<div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Blanco: meta (presupuesto) · Naranja punteado: ${ANIO - 1} +18% · Gris: ${ANIO - 1} · Amarillo: real, punteado = proyección al ritmo de cumplimiento actual. Cifras en $ millones.</div>`;
+  return { svg: s, proyeccion: n > 0 ? proy[11] : null, cumpl: cumpl, meta18: c18[11] };
+}
+
+function rutaMatriz(meses, n, mesActualAbierto) {
+  const celda = (txt, color, extra) => `<td class="num" style="${color ? 'color:' + color + ';font-weight:700;' : ''}${extra || ''}">${txt}</td>`;
+  let h = '<tr><th style="position:sticky;left:0;background:var(--card);"></th>' + MESES.map(m => `<th class="num">${m}</th>`).join('') + '<th class="num">Acum.</th></tr>';
+  const fila = (titulo, fn, acum) => `<tr><td style="position:sticky;left:0;background:var(--card);white-space:nowrap;font-weight:700;">${titulo}</td>${meses.map((m, i) => fn(m, i)).join('')}${acum}</tr>`;
+  h += fila('Presupuesto', m => celda(rutaFM(m.presupuesto)), celda(rutaFM(meses.reduce((s, m) => s + m.presupuesto, 0)), null, 'font-weight:700;'));
+  const abierto = i => mesActualAbierto && i === n;
+  h += fila('Venta ' + ANIO, (m, i) => i < n ? celda(rutaFM(m.venta)) : (abierto(i) && m.venta ? celda(rutaFM(m.venta) + '*', '#b9b9b0') : celda('—', '#596B63')),
+    celda(rutaFM(rutaSumar(meses, 0, n, 'venta')), null, 'font-weight:700;'));
+  const pAc = rutaSumar(meses, 0, n, 'presupuesto'), vAc = rutaSumar(meses, 0, n, 'venta');
+  h += fila('Cumplimiento', (m, i) => { if (i >= n) return celda('—', '#596B63'); const p = m.presupuesto ? m.venta / m.presupuesto * 100 : 0; return celda(Math.round(p) + '%', rutaColor(p)); },
+    pAc ? celda(Math.round(vAc / pAc * 100) + '%', rutaColor(vAc / pAc * 100)) : celda('—'));
+  h += fila('Venta ' + (ANIO - 1), m => celda(rutaFM(m.venta_prev)), celda(rutaFM(rutaSumar(meses, 0, n, 'venta_prev')), null, 'font-weight:700;'));
+  const pvAc = rutaSumar(meses, 0, n, 'venta_prev');
+  h += fila('Crecimiento', (m, i) => { if (i >= n || !m.venta_prev) return celda('—', '#596B63'); const g = (m.venta / m.venta_prev - 1) * 100; return celda(rutaPct(g), g >= 0 ? '#4ade80' : '#ff6b6b'); },
+    pvAc ? celda(rutaPct((vAc / pvAc - 1) * 100), vAc >= pvAc ? '#4ade80' : '#ff6b6b') : celda('—'));
+  return h;
+}
+
+function rutaResumen(kams, total, n) {
+  const filas = [{ nombre: 'TOTAL', meses: total, total: true }].concat(kams.map(k => ({ nombre: titleCase(k.kam), kam: k.kam, meses: k.meses })));
+  let h = '<tr><th>KAM</th><th class="num">Meta año</th><th class="num">Presup. acum.</th><th class="num">Venta acum.</th><th class="num">Cumpl.</th><th class="num">vs ' + (ANIO - 1) + '</th><th class="num">Cierre proy.</th><th>Estado</th></tr>';
+  filas.forEach(f => {
+    const meta = rutaSumar(f.meses, 0, 12, 'presupuesto'), pAc = rutaSumar(f.meses, 0, n, 'presupuesto'), vAc = rutaSumar(f.meses, 0, n, 'venta'), pvAc = rutaSumar(f.meses, 0, n, 'venta_prev');
+    const cu = pAc ? vAc / pAc * 100 : null;
+    const proy = cu !== null ? vAc + (meta - pAc) * cu / 100 : null;
+    h += `<tr style="${f.total ? 'font-weight:700;' : ''}"><td>${esc(f.nombre)}</td><td class="num">${rutaFM(meta)}</td><td class="num">${n ? rutaFM(pAc) : '—'}</td><td class="num">${n ? rutaFM(vAc) : '—'}</td>
+      <td class="num" style="color:${cu !== null ? rutaColor(cu) : 'var(--text)'};font-weight:700;">${cu !== null ? Math.round(cu) + '%' : '—'}</td>
+      <td class="num" style="color:${pvAc && vAc >= pvAc ? '#4ade80' : '#ff6b6b'};">${pvAc ? rutaPct((vAc / pvAc - 1) * 100) : '—'}</td>
+      <td class="num">${proy !== null ? rutaFM(proy) : '—'}</td>
+      <td>${cu !== null ? `<span style="color:${rutaColor(cu)};font-weight:700;">${rutaEstado(cu)}</span>` : '—'}</td></tr>`;
+  });
+  return h;
+}
+
+function rutaPalancas(pal, corte) {
+  if (!pal || !pal.length) return '';
+  const metaTot = pal.reduce((s, p) => s + p.meta_anual, 0);
+  const W = 800, sc = v => 230 + v / (Math.max(metaTot, 1) * 1.1) * 540;
+  let acc = 0, accAv = 0, s = `<svg viewBox="0 0 ${W} ${pal.length * 32 + 50}" width="100%" role="img" aria-label="Puente de palancas"><title>Puente de palancas</title>`;
+  pal.forEach((p, i) => {
+    const y = 10 + i * 32, av = Math.max(0, p.avance || 0);
+    s += `<text x="0" y="${y + 14}" font-size="11" fill="#f1f1ec">${esc(p.nombre)}</text>`;
+    s += `<rect x="${sc(acc)}" y="${y}" width="${sc(acc + p.meta_anual) - sc(acc)}" height="20" fill="#596B63" opacity="0.6"/>`;
+    if (av > 0) s += `<rect x="${sc(acc)}" y="${y}" width="${Math.max(2, sc(acc + Math.min(av, p.meta_anual)) - sc(acc))}" height="20" fill="#4ade80"/>`;
+    s += `<text x="${sc(acc + p.meta_anual) + 6}" y="${y + 14}" font-size="11" fill="#f1f1ec">+${rutaFM(p.meta_anual)}</text>`;
+    acc += p.meta_anual; accAv += p.avance || 0;
+  });
+  const yt = 10 + pal.length * 32;
+  s += `<text x="0" y="${yt + 14}" font-size="11" font-weight="700" fill="#f1f1ec">Total palancas</text><rect x="${sc(0)}" y="${yt}" width="${sc(acc) - sc(0)}" height="20" fill="#9A979F" opacity="0.5"/><text x="${sc(acc) + 6}" y="${yt + 14}" font-size="11" fill="#f1f1ec">+${rutaFM(acc)}</text>`;
+  s += '</svg><div style="font-size:11px;color:var(--text-dim);margin:2px 0 8px;">Verde: lo logrado a la fecha · gris: meta anual de la palanca. Cifras en $ millones.</div>';
+  let t = '<tr><th>Palanca</th><th class="num">Meta año</th><th class="num">Esperado a la fecha</th><th class="num">Logrado</th><th class="num">% de lo esperado</th><th>Dueño</th><th>Fuente</th></tr>';
+  pal.forEach(p => {
+    const esp = p.meta_anual * corte / 12, ok = p.avance !== null && p.avance !== undefined;
+    const pc = ok && esp ? p.avance / esp * 100 : null;
+    t += `<tr><td>${esc(p.nombre)}</td><td class="num">${rutaFM(p.meta_anual)}</td><td class="num">${rutaFM(esp)}</td><td class="num">${ok ? rutaFM(p.avance) : 'Sin dato'}</td>
+      <td class="num" style="color:${pc !== null ? rutaColor(pc) : 'var(--text-dim)'};font-weight:700;">${pc !== null ? Math.round(pc) + '%' : '—'}</td>
+      <td>${p.dueno ? esc(p.dueno) : 'Por asignar'}</td><td style="color:var(--text-dim);font-size:11px;">${p.auto ? 'Calculado' : 'Manual'}</td></tr>`;
+  });
+  return `<div class="card" style="margin-top:16px;"><h2>Puente de la meta: seis palancas</h2>${s}<div style="overflow-x:auto;"><table>${t}</table></div>
+    <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Logrado = venta incremental contra el mismo período del año anterior (discos, complementarias, Macrollantas, López Álvarez). Arrastre y embudo nuevo se registran manualmente hasta mapear clientes por NIT.</div></div>`;
+}
+
+function rutaAlertas(kams, n, pal, corte, proy, meta) {
+  const a = [];
+  kams.forEach(k => {
+    if (n >= 2) {
+      const c = i => k.meses[i].presupuesto ? k.meses[i].venta / k.meses[i].presupuesto * 100 : 100;
+      if (c(n - 1) < 90 && c(n - 2) < 90) a.push(['Alta', `${titleCase(k.kam)}: cumplimiento bajo 90% dos meses seguidos (${Math.round(c(n - 2))}% y ${Math.round(c(n - 1))}%)`]);
+    }
+  });
+  (pal || []).forEach(p => {
+    const esp = p.meta_anual * corte / 12;
+    if (corte > 0 && p.avance !== null && p.avance !== undefined && esp && p.avance / esp < 0.7) a.push(['Media', `Palanca "${p.nombre}" lleva ${Math.round(p.avance / esp * 100)}% de lo esperado`]);
+  });
+  if (proy !== null && proy < meta * 0.97) a.push(['Alta', `Cierre proyectado ${rutaFM(proy)} M, ${rutaFM(meta - proy)} M bajo la meta`]);
+  if (!a.length) return '<div style="color:var(--text-dim);font-size:12px;">Sin alertas activas.</div>';
+  return '<table>' + a.map(x => `<tr><td style="white-space:nowrap;font-weight:700;color:${x[0] === 'Alta' ? '#ff6b6b' : '#ff9f43'};">${x[0]}</td><td>${esc(x[1])}</td></tr>`).join('') + '</table>';
+}
+
+async function loadRuta() {
+  const el = document.getElementById('view-ruta');
+  el.innerHTML = '<div class="loading">Cargando ruta...</div>';
+  const r = await rpc('dash_ruta', { p_token: TOKEN, p_anio: ANIO });
+  if (!r.ok) { el.innerHTML = `<div class="loading">${esc(r.error || 'No se pudo cargar')}</div>`; return; }
+  const kams = (r.kams || []).filter(k => k.meses.some(m => m.presupuesto || m.venta));
+  if (!kams.length) { el.innerHTML = '<div class="loading">Sin presupuesto cargado para este año.</div>'; return; }
+  const total = rutaSerieTotal(kams);
+  const n = Math.min(rutaMesesCerrados(), 12);
+  const abierto = ANIO === ANIO_ACTUAL;
+  const g = rutaGrafica(total, n);
+  const meta = rutaSumar(total, 0, 12, 'presupuesto');
+  const pAc = rutaSumar(total, 0, n, 'presupuesto'), vAc = rutaSumar(total, 0, n, 'venta'), pvAc = rutaSumar(total, 0, n, 'venta_prev');
+  const cu = n && pAc ? vAc / pAc * 100 : null;
+  const prevAnio = rutaSumar(total, 0, 12, 'venta_prev');
+
+  if (RUTA_KAM_SEL !== 'TOTAL' && !kams.some(k => k.kam === RUTA_KAM_SEL)) RUTA_KAM_SEL = 'TOTAL';
+  const selKam = RUTA_KAM_SEL === 'TOTAL' ? null : kams.find(k => k.kam === RUTA_KAM_SEL);
+  const botones = [['TOTAL', 'Total']].concat(kams.map(k => [k.kam, titleCase(k.kam)])).map(b =>
+    `<button class="ruta-kam" data-kam="${esc(b[0])}" style="width:auto;padding:5px 12px;font-size:12px;margin:0 6px 6px 0;${b[0] === RUTA_KAM_SEL ? '' : 'background:transparent;color:var(--text-dim);border:1px solid var(--dust);'}">${esc(b[1])}</button>`).join('');
+
+  const kpi = (l, v, c) => `<div class="kpi"><div class="label">${l}</div><div class="value"${c ? ` style="color:${c};"` : ''}>${v}</div></div>`;
+  let html = `<div class="card" style="padding:12px 20px;margin-bottom:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+    <span style="font-weight:700;font-size:14px;color:${cu !== null ? rutaColor(cu) : 'var(--text-dim)'};">${cu !== null ? rutaEstado(cu) : 'Sin meses cerrados todavía'}</span>
+    <span style="font-size:12px;color:var(--text-dim);">${cu !== null ? `Acumulado ${Math.round(cu)}% de la ruta (${n} ${n === 1 ? 'mes cerrado' : 'meses cerrados'}); al ritmo actual el año cerraría en $${rutaFM(g.proyeccion)} M, ${g.proyeccion >= meta ? 'sobre' : '$' + rutaFM(meta - g.proyeccion) + ' M bajo'} la meta.` : 'El semáforo se activa al cerrar el primer mes.'}</span></div>`;
+  html += `<div class="kpis">
+    ${kpi('Cumplimiento a la fecha', cu !== null ? Math.round(cu) + '%' : '—', cu !== null ? rutaColor(cu) : '')}
+    ${kpi('Venta vs ruta', n ? (vAc - pAc >= 0 ? '+' : '−') + '$' + rutaFM(Math.abs(vAc - pAc)) + ' M' : '—', n ? (vAc >= pAc ? '#4ade80' : '#ff6b6b') : '')}
+    ${kpi('Crecimiento vs ' + (ANIO - 1), n && pvAc ? rutaPct((vAc / pvAc - 1) * 100) : '—', n && pvAc ? (vAc >= pvAc ? '#4ade80' : '#ff6b6b') : '')}
+    ${kpi('Cierre proyectado', g.proyeccion !== null ? '$' + rutaFM(g.proyeccion) + ' M' : '—')}
+    ${kpi('Meta oficial', '$' + rutaFM(meta) + ' M')}
+    ${kpi('+18% sobre ' + (ANIO - 1), '$' + rutaFM(prevAnio * 1.18) + ' M')}
+  </div>`;
+  html += `<div class="card" style="margin-top:16px;"><h2>¿Vamos en ruta? Acumulado del año</h2>${g.svg}</div>`;
+  html += `<div class="card" style="margin-top:16px;"><h2>Matriz mensual: presupuesto, venta, cumplimiento y crecimiento</h2>
+    <div id="rutaSel">${botones}</div>
+    <div style="overflow-x:auto;"><table style="min-width:900px;" id="rutaMatriz">${rutaMatriz(selKam ? selKam.meses : total, n, abierto)}</table></div>
+    <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cifras en $ millones. Verde 100% o más · naranja 90–99% · rojo menos de 90%. Crecimiento contra el mismo mes de ${ANIO - 1}.${abierto ? ' * Mes en curso: no cuenta en el cumplimiento acumulado hasta que cierre.' : ''}</div></div>`;
+  html += `<div class="card" style="margin-top:16px;"><h2>Resumen por KAM, acumulado a la fecha</h2><div style="overflow-x:auto;"><table style="min-width:720px;">${rutaResumen(kams, total, n)}</table></div></div>`;
+  html += rutaPalancas(r.palancas, r.mes_corte);
+  html += `<div class="card" style="margin-top:16px;"><h2>Alertas activas</h2>${rutaAlertas(kams, n, r.palancas, r.mes_corte, g.proyeccion, meta)}</div>`;
+  el.innerHTML = html;
+  el.querySelectorAll('.ruta-kam').forEach(b => b.addEventListener('click', () => { RUTA_KAM_SEL = b.dataset.kam; loadRuta(); }));
 }
