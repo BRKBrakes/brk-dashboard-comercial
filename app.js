@@ -4920,7 +4920,7 @@ function rutaPalancas(pal, corte) {
     <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Logrado = venta incremental contra el mismo período del año anterior (discos, complementarias, Macrollantas, López Álvarez). Arrastre y embudo nuevo se registran manualmente hasta mapear clientes por NIT.</div></div>`;
 }
 
-function rutaAlertas(kams, n, pal, corte, proy, meta) {
+function rutaAlertas(kams, n, pal, corte, proy, meta, ex, mref) {
   const a = [];
   kams.forEach(k => {
     if (n >= 2) {
@@ -4932,15 +4932,75 @@ function rutaAlertas(kams, n, pal, corte, proy, meta) {
     const esp = p.meta_anual * corte / 12;
     if (corte > 0 && p.avance !== null && p.avance !== undefined && esp && p.avance / esp < 0.7) a.push(['Media', `Palanca "${p.nombre}" lleva ${Math.round(p.avance / esp * 100)}% de lo esperado`]);
   });
+  if (ex && ex.ok) {
+    (ex.tipo_a || []).forEach(c => {
+      const m = mref && c.meses[mref - 1];
+      if (m && m.venta_prev > 0 && m.venta < m.venta_prev * 0.85) a.push(['Media', `Tipo A ${titleCase(c.cliente)}: ${Math.round((m.venta / m.venta_prev - 1) * 100)}% vs ${MESES[mref - 1]} del año anterior`]);
+    });
+    (ex.cartera || []).forEach(k => {
+      if (k.total > 0 && k.vencido_60 / k.total > 0.10) a.push(['Media', `Cartera >60 días de ${titleCase(k.vendedor)}: ${Math.round(k.vencido_60 / k.total * 100)}% de su cartera ($${rutaFM(k.vencido_60)} M)`]);
+    });
+    if (ex.embudo && ex.embudo.ganadas_sin_compra > 0) a.push(['Media', `${ex.embudo.ganadas_sin_compra} cuenta(s) ganada(s) en el CRM sin primera compra`]);
+    if (ex.planes && ex.planes.vencidos_30 > 0) a.push(['Media', `${ex.planes.vencidos_30} planes de acción pendientes hace más de 30 días ($${rutaFM(ex.planes.potencial_vencidos_30)} M/mes de potencial)`]);
+  }
   if (proy !== null && proy < meta * 0.97) a.push(['Alta', `Cierre proyectado ${rutaFM(proy)} M, ${rutaFM(meta - proy)} M bajo la meta`]);
   if (!a.length) return '<div style="color:var(--text-dim);font-size:12px;">Sin alertas activas.</div>';
   return '<table>' + a.map(x => `<tr><td style="white-space:nowrap;font-weight:700;color:${x[0] === 'Alta' ? '#ff6b6b' : '#ff9f43'};">${x[0]}</td><td>${esc(x[1])}</td></tr>`).join('') + '</table>';
 }
 
+function rutaBloques(ex, mref, n) {
+  if (!ex || !ex.ok) return '<div class="card" style="margin-top:16px;color:var(--text-dim);font-size:12px;">No se pudieron cargar Tipo A, cartera, embudo y planes.</div>';
+  const th = (...c) => '<tr>' + c.map((x, i) => `<th${i ? ' class="num"' : ''}>${x}</th>`).join('') + '</tr>';
+  // Tipo A
+  let ta;
+  if (!(ex.tipo_a || []).length) ta = '<div style="font-size:12px;color:var(--text-dim);">Disponible desde 2027: compara contra el año anterior en SIESA.</div>';
+  else if (!mref) ta = '<div style="font-size:12px;color:var(--text-dim);">Sin ventas del año todavía.</div>';
+  else {
+    let t = th('Cliente', 'Meta ' + MESES[mref - 1], 'Real', '% mes', 'vs ' + (ANIO - 1), '% acum.');
+    ex.tipo_a.forEach(c => {
+      const m = c.meses[mref - 1], mt = m.meta, p = mt ? m.venta / mt * 100 : null;
+      let ma = 0, va = 0; for (let i = 0; i < mref; i++) { ma += c.meses[i].meta; va += c.meses[i].venta; }
+      const pa = ma ? va / ma * 100 : null, g = m.venta_prev ? (m.venta / m.venta_prev - 1) * 100 : null;
+      t += `<tr><td>${esc(titleCase(c.cliente))}</td><td class="num">${rutaFM(mt)}</td><td class="num">${rutaFM(m.venta)}</td>
+        <td class="num" style="color:${p !== null ? rutaColor(p) : 'var(--text)'};font-weight:700;">${p !== null ? Math.round(p) + '%' : '—'}</td>
+        <td class="num" style="color:${g !== null && g < 0 ? '#ff6b6b' : '#4ade80'};">${g !== null ? rutaPct(g) : '—'}</td>
+        <td class="num" style="color:${pa !== null ? rutaColor(pa) : 'var(--text)'};">${pa !== null ? Math.round(pa) + '%' : '—'}</td></tr>`;
+    });
+    ta = `<div style="overflow-x:auto;"><table style="min-width:520px;">${t}</table></div><div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Meta del cliente = presupuesto total del mes × su participación en la venta de ${ANIO - 1}. Cifras en $ millones.</div>`;
+  }
+  // Cartera
+  let ct = th('KAM', 'Cartera', 'Vencida', '% venc.', '>60 días', 'Recaudo ' + ANIO), tt = [0, 0, 0, 0];
+  (ex.cartera || []).forEach(k => {
+    const pv = k.total ? k.vencida / k.total * 100 : 0;
+    tt[0] += k.total; tt[1] += k.vencida; tt[2] += k.vencido_60; tt[3] += k.recaudo_anio;
+    ct += `<tr><td>${esc(titleCase(k.vendedor))}</td><td class="num">${rutaFM(k.total)}</td><td class="num">${rutaFM(k.vencida)}</td><td class="num" style="color:${pv > 30 ? '#ff6b6b' : (pv > 15 ? '#ff9f43' : '#4ade80')};">${Math.round(pv)}%</td><td class="num" style="color:${k.vencido_60 / (k.total || 1) > 0.10 ? '#ff6b6b' : 'var(--text)'};">${rutaFM(k.vencido_60)}</td><td class="num">${rutaFM(k.recaudo_anio)}</td></tr>`;
+  });
+  ct += `<tr style="font-weight:700;"><td>TOTAL</td><td class="num">${rutaFM(tt[0])}</td><td class="num">${rutaFM(tt[1])}</td><td class="num">${tt[0] ? Math.round(tt[1] / tt[0] * 100) : 0}%</td><td class="num">${rutaFM(tt[2])}</td><td class="num">${rutaFM(tt[3])}</td></tr>`;
+  // Embudo
+  const e = ex.embudo || {};
+  let et = th('Etapa', 'Cuentas', '$/mes potencial');
+  (e.etapas || []).forEach(x => { et += `<tr><td>${esc(x.etapa)}</td><td class="num">${x.cuentas}</td><td class="num">${rutaFM(x.valor)}</td></tr>`; });
+  const mot = (e.motivos_perdida || []).map(m => `${esc(String(m.motivo).replace(/_/g, ' '))}: ${m.cuentas}`).join(' · ');
+  // Planes
+  const pl = ex.planes || {};
+  let pt = th('Estado', 'Planes', '$/mes potencial');
+  (pl.estados || []).forEach(x => { pt += `<tr><td>${esc(x.estado)}</td><td class="num">${x.planes}</td><td class="num">${rutaFM(x.potencial)}</td></tr>`; });
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:16px;">
+    <div class="card"><h2>Aliados Tipo A${mref ? ' · ' + MESES[mref - 1] : ''}</h2>${ta}</div>
+    <div class="card"><h2>Cartera y recaudo por KAM</h2><div style="overflow-x:auto;"><table style="min-width:480px;">${ct}</table></div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cartera: foto actual (sin histórico); aún no hay meta de recaudo por KAM. Cifras en $ millones.</div></div>
+    <div class="card"><h2>Embudo CRM</h2><table>${et}</table>
+      <div style="font-size:12px;margin-top:8px;">Ganadas sin primera compra: <b style="color:${e.ganadas_sin_compra > 0 ? '#ff9f43' : '#4ade80'};">${e.ganadas_sin_compra ?? '—'}</b></div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Motivos de pérdida: ${mot || '—'}</div></div>
+    <div class="card"><h2>Planes de acción</h2><table>${pt}</table>
+      <div style="font-size:12px;margin-top:8px;">Pendientes hace más de 30 días: <b style="color:${pl.vencidos_30 > 0 ? '#ff9f43' : '#4ade80'};">${pl.vencidos_30 ?? '—'}</b> ($${rutaFM(pl.potencial_vencidos_30)} M/mes)</div></div>
+  </div>`;
+}
+
 async function loadRuta() {
   const el = document.getElementById('view-ruta');
   el.innerHTML = '<div class="loading">Cargando ruta...</div>';
-  const r = await rpc('dash_ruta', { p_token: TOKEN, p_anio: ANIO });
+  const [r, ex] = await Promise.all([rpc('dash_ruta', { p_token: TOKEN, p_anio: ANIO }), rpc('dash_ruta_extra', { p_token: TOKEN, p_anio: ANIO }).catch(() => null)]);
   if (!r.ok) { el.innerHTML = `<div class="loading">${esc(r.error || 'No se pudo cargar')}</div>`; return; }
   const kams = (r.kams || []).filter(k => k.meses.some(m => m.presupuesto || m.venta));
   if (!kams.length) { el.innerHTML = '<div class="loading">Sin presupuesto cargado para este año.</div>'; return; }
@@ -4977,7 +5037,9 @@ async function loadRuta() {
     <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cifras en $ millones. Verde 100% o más · naranja 90–99% · rojo menos de 90%. Crecimiento contra el mismo mes de ${ANIO - 1}.${abierto ? ' * Mes en curso: no cuenta en el cumplimiento acumulado hasta que cierre.' : ''}</div></div>`;
   html += `<div class="card" style="margin-top:16px;"><h2>Resumen por KAM, acumulado a la fecha</h2><div style="overflow-x:auto;"><table style="min-width:720px;">${rutaResumen(kams, total, n)}</table></div></div>`;
   html += rutaPalancas(r.palancas, r.mes_corte);
-  html += `<div class="card" style="margin-top:16px;"><h2>Alertas activas</h2>${rutaAlertas(kams, n, r.palancas, r.mes_corte, g.proyeccion, meta)}</div>`;
+  const mref = n > 0 ? n : (r.mes_corte || 0);
+  html += rutaBloques(ex, mref, n);
+  html += `<div class="card" style="margin-top:16px;"><h2>Alertas activas</h2>${rutaAlertas(kams, n, r.palancas, r.mes_corte, g.proyeccion, meta, ex, n > 0 ? n : 0)}</div>`;
   el.innerHTML = html;
   el.querySelectorAll('.ruta-kam').forEach(b => b.addEventListener('click', () => { RUTA_KAM_SEL = b.dataset.kam; loadRuta(); }));
 }
