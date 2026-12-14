@@ -4985,10 +4985,12 @@ function rutaBloques(ex, mref, n) {
   const pl = ex.planes || {};
   let pt = th('Estado', 'Planes', '$/mes potencial');
   (pl.estados || []).forEach(x => { pt += `<tr><td>${esc(x.estado)}</td><td class="num">${x.planes}</td><td class="num">${rutaFM(x.potencial)}</td></tr>`; });
+  const cardCartera = `<div class="card"><h2>Cartera y recaudo por KAM</h2><div style="overflow-x:auto;"><table style="min-width:480px;">${ct}</table></div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cartera: foto actual (sin histórico); aún no hay meta de recaudo por KAM. Cifras en $ millones.</div></div>`;
+  if (ex.restringido) return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:16px;">${cardCartera}</div><div style="font-size:11px;color:var(--text-dim);margin-top:8px;">Estás viendo solo tus KAM asignados. Tipo A, embudo CRM y planes de acción son visibles para administración y gerencia.</div>`;
   return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:16px;">
     <div class="card"><h2>Aliados Tipo A${mref ? ' · ' + MESES[mref - 1] : ''}</h2>${ta}</div>
-    <div class="card"><h2>Cartera y recaudo por KAM</h2><div style="overflow-x:auto;"><table style="min-width:480px;">${ct}</table></div>
-      <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cartera: foto actual (sin histórico); aún no hay meta de recaudo por KAM. Cifras en $ millones.</div></div>
+    ${cardCartera}
     <div class="card"><h2>Embudo CRM</h2><table>${et}</table>
       <div style="font-size:12px;margin-top:8px;">Ganadas sin primera compra: <b style="color:${e.ganadas_sin_compra > 0 ? '#ff9f43' : '#4ade80'};">${e.ganadas_sin_compra ?? '—'}</b></div>
       <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Motivos de pérdida: ${mot || '—'}</div></div>
