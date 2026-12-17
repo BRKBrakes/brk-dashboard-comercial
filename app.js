@@ -3394,6 +3394,7 @@ async function loadTableroControl(mesParam) {
     const deberiaHoyKam = r.dias_habiles_totales ? (k.presupuesto / r.dias_habiles_totales) * r.dias_habiles_corridos : 0;
     return {
       vendedor: k.vendedor,
+      presupuesto: k.presupuesto || 0,
       fact_remas: k.fact_remas,
       faltante_hoy: k.fact_remas - deberiaHoyKam,
       faltante_100: k.fact_remas - k.presupuesto,
@@ -3402,6 +3403,39 @@ async function loadTableroControl(mesParam) {
   });
 
   const colorFaltante = (v) => v >= 0 ? '#4ade80' : '#ff6b6b';
+
+  // Días hábiles del mes: todos los días excepto domingos y festivos de Colombia (cálculo en la BD).
+  // Festivos = días del mes − domingos − días hábiles.
+  const mesNum = parseInt(mes);
+  const diasMes = new Date(ANIO, mesNum, 0).getDate();
+  let domingosMes = 0;
+  for (let d = 1; d <= diasMes; d++) if (new Date(ANIO, mesNum - 1, d).getDay() === 0) domingosMes++;
+  const dhTotales = r.dias_habiles_totales || 0;
+  const dhCorridos = r.dias_habiles_corridos || 0;
+  const dhRestantes = Math.max(dhTotales - dhCorridos, 0);
+  const festivosMes = Math.max(diasMes - domingosMes - dhTotales, 0);
+
+  // Facturación requerida por día hábil, por KAM (solo KAM con presupuesto en el mes)
+  const kamsDia = porKam.filter(k => k.presupuesto > 0).sort((a, b) => b.presupuesto - a.presupuesto);
+  const totDia = kamsDia.reduce((t, k) => { t.ppto += k.presupuesto; t.fact += k.fact_remas; return t; }, { ppto: 0, fact: 0 });
+  const celdaRequerido = (ppto, fact) => {
+    const falta = ppto - fact;
+    if (falta <= 0) return { txt: 'Cumplido', val: 0, color: '#4ade80' };
+    if (!dhRestantes) return { txt: '—', val: falta, color: 'var(--text-dim)' };
+    const v = falta / dhRestantes;
+    return { txt: money(v), val: v, color: '#ff6b6b' };
+  };
+  const filaDia = (nombre, ppto, fact, total) => {
+    const falta = Math.max(ppto - fact, 0);
+    const req = celdaRequerido(ppto, fact);
+    const metaDia = dhTotales ? ppto / dhTotales : 0;
+    return `<tr${total ? ' class="fila-total" style="font-weight:700;"' : ''}><td>${esc(nombre)}</td>
+      <td class="num" data-val="${ppto}">${money(ppto)}</td>
+      <td class="num" data-val="${metaDia}">${money(metaDia)}</td>
+      <td class="num" data-val="${fact}">${money(fact)}</td>
+      <td class="num" data-val="${falta}">${money(falta)}</td>
+      <td class="num" data-val="${req.val}" style="color:${req.color};font-weight:700;">${req.txt}</td></tr>`;
+  };
 
   let html = `<div class="card" style="padding:12px 20px;margin-bottom:16px;display:flex;align-items:center;gap:12px;">
     <span style="font-size:12px;color:var(--text-dim);">Mes:</span>
@@ -3417,6 +3451,14 @@ async function loadTableroControl(mesParam) {
     <div class="kpi"><div class="label">Faltante 100%</div><div class="value" style="color:${colorFaltante(faltante100)};">${faltante100>=0?'+':''}${money(faltante100)}</div></div>
     <div class="kpi"><div class="label">% Cumplimiento</div><div class="value" style="color:${colorFaltante(pctCumpl-100)};">${pctCumpl}%</div></div>
   </div>`;
+
+  html += `<div class="kpis" style="margin-top:12px;">
+    <div class="kpi" style="border-color:var(--neon);"><div class="label">Días hábiles del mes</div><div class="value" style="color:var(--neon);">${dhTotales}</div></div>
+    <div class="kpi"><div class="label">Transcurridos</div><div class="value">${dhCorridos}</div></div>
+    <div class="kpi"><div class="label">Restantes</div><div class="value">${dhRestantes}</div></div>
+    <div class="kpi"><div class="label">Festivos del mes</div><div class="value">${festivosMes}</div></div>
+  </div>
+  <p style="font-size:11px;color:var(--text-dim);margin:6px 0 16px;">Día hábil = todos los días excepto domingos y festivos de Colombia. "Transcurridos" incluye hoy.</p>`;
 
   const porKamOrdenFijo = porKam.slice().sort((a,b) => b.fact_remas - a.fact_remas);
 
@@ -3442,6 +3484,13 @@ async function loadTableroControl(mesParam) {
     gruposRem[clave].docs.push(rm.nro_documento);
   });
   const gruposRemArr = Object.values(gruposRem).sort((a,b) => b.total - a.total);
+
+  html += `<div class="card" style="margin-top:16px;border-color:var(--neon);"><h2>Facturación requerida por día hábil — por KAM</h2>
+    <p style="font-size:11px;color:var(--text-dim);margin:0 0 8px;">Meta por día = presupuesto del mes ÷ días hábiles. Requerido por día restante = lo que falta (Fact + Remas − NC vs. presupuesto) ÷ días hábiles restantes. Se recalcula con las remisiones que marques abajo.</p>
+    <div style="overflow-x:auto;"><table><tr><th>KAM</th><th class="num">Presupuesto</th><th class="num">Meta por día hábil</th><th class="num">Fact + Remas</th><th class="num">Falta</th><th class="num">Requerido por día restante</th></tr>
+    ${kamsDia.length ? kamsDia.map(k => filaDia(titleCase(k.vendedor), k.presupuesto, k.fact_remas, false)).join('') + filaDia('Total', totDia.ppto, totDia.fact, true) : '<tr><td colspan="6" style="color:var(--text-dim);">Sin presupuesto cargado para este mes.</td></tr>'}
+    </table></div>
+  </div>`;
 
   html += `<div class="card" style="margin-top:16px;"><h2>Remisiones del mes por sucursal — desmarca las que NO se van a facturar (se recalcula al instante)</h2>
     <div style="max-height:340px;overflow-y:auto;">
