@@ -3413,7 +3413,15 @@ async function loadTableroControl(mesParam) {
   const dhTotales = r.dias_habiles_totales || 0;
   const dhCorridos = r.dias_habiles_corridos || 0;
   const dhRestantes = Math.max(dhTotales - dhCorridos, 0);
-  const festivosMes = Math.max(diasMes - domingosMes - dhTotales, 0);
+  // Festivos que restan día hábil (excluye los que caen en domingo). Fechas vienen de la BD (festivos_mes).
+  const festivosFechas = (Array.isArray(r.festivos_mes) ? r.festivos_mes : [])
+    .map(f => parseInt(String(f).slice(8, 10)))
+    .filter(d => d && new Date(ANIO, mesNum - 1, d).getDay() !== 0)
+    .sort((a, b) => a - b);
+  const festivosMes = Array.isArray(r.festivos_mes) ? festivosFechas.length : Math.max(diasMes - domingosMes - dhTotales, 0);
+  const festivosTxt = festivosFechas.length
+    ? (festivosFechas.length > 1 ? festivosFechas.slice(0, -1).join(', ') + ' y ' + festivosFechas[festivosFechas.length - 1] : String(festivosFechas[0])) + ' ' + MESES[mesNum - 1].toLowerCase()
+    : '';
 
   // Facturación requerida por día hábil, por KAM (solo KAM con presupuesto en el mes)
   const kamsDia = porKam.filter(k => k.presupuesto > 0).sort((a, b) => b.presupuesto - a.presupuesto);
@@ -3456,7 +3464,7 @@ async function loadTableroControl(mesParam) {
     <div class="kpi" style="border-color:var(--neon);"><div class="label">Días hábiles del mes</div><div class="value" style="color:var(--neon);">${dhTotales}</div></div>
     <div class="kpi"><div class="label">Transcurridos</div><div class="value">${dhCorridos}</div></div>
     <div class="kpi"><div class="label">Restantes</div><div class="value">${dhRestantes}</div></div>
-    <div class="kpi"><div class="label">Festivos del mes</div><div class="value">${festivosMes}</div></div>
+    <div class="kpi"><div class="label">Festivos del mes</div><div class="value">${festivosMes}</div>${festivosTxt ? `<div style="font-size:11px;color:var(--text-dim);margin-top:2px;">${esc(festivosTxt)}</div>` : ''}</div>
   </div>
   <p style="font-size:11px;color:var(--text-dim);margin:6px 0 16px;">Día hábil = todos los días excepto domingos y festivos de Colombia. "Transcurridos" incluye hoy.</p>`;
 
