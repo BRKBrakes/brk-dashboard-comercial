@@ -4974,7 +4974,7 @@ function rutaPalancas(pal, corte) {
       <td>${p.dueno ? esc(p.dueno) : 'Por asignar'}</td><td style="color:var(--text-dim);font-size:11px;">${p.auto ? 'Calculado' : 'Manual'}</td></tr>`;
   });
   return `<div class="card" style="margin-top:16px;"><h2>Puente de la meta: seis palancas</h2>${s}<div style="overflow-x:auto;"><table>${t}</table></div>
-    <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Logrado = venta incremental contra el mismo período del año anterior (discos, complementarias, Macrollantas, López Álvarez). Arrastre y embudo nuevo se registran manualmente hasta mapear clientes por NIT.</div></div>`;
+    <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Logrado = venta incremental contra el mismo período del año anterior (discos, complementarias, Macrollantas, López Álvarez). Embudo nuevo = ventas del año a clientes (NIT) que no compraron el año anterior. Arrastre se registra manualmente.</div></div>`;
 }
 
 function rutaAlertas(kams, n, pal, corte, proy, meta, ex, mref) {
@@ -4990,12 +4990,18 @@ function rutaAlertas(kams, n, pal, corte, proy, meta, ex, mref) {
     if (corte > 0 && p.avance !== null && p.avance !== undefined && esp && p.avance / esp < 0.7) a.push(['Media', `Palanca "${p.nombre}" lleva ${Math.round(p.avance / esp * 100)}% de lo esperado`]);
   });
   if (ex && ex.ok) {
+    // Tipo A: crecimiento acumulado (ene a mes cerrado) contra el mismo período del año anterior; alerta si < 10%
     (ex.tipo_a || []).forEach(c => {
-      const m = mref && c.meses[mref - 1];
-      if (m && m.venta_prev > 0 && m.venta < m.venta_prev * 0.85) a.push(['Media', `Tipo A ${titleCase(c.cliente)}: ${Math.round((m.venta / m.venta_prev - 1) * 100)}% vs ${MESES[mref - 1]} del año anterior`]);
+      if (!mref) return;
+      let va = 0, vp = 0;
+      for (let i = 0; i < mref; i++) { va += c.meses[i].venta || 0; vp += c.meses[i].venta_prev || 0; }
+      if (vp > 0 && (va / vp - 1) < 0.10) a.push(['Media', `Tipo A ${titleCase(c.cliente)}: crece ${rutaPct((va / vp - 1) * 100)} acumulado ene-${MESES[mref - 1].toLowerCase()} vs ${ANIO - 1} (mínimo +10%)`]);
     });
     (ex.cartera || []).forEach(k => {
-      if (k.total > 0 && k.vencido_60 / k.total > 0.10) a.push(['Media', `Cartera >60 días de ${titleCase(k.vendedor)}: ${Math.round(k.vencido_60 / k.total * 100)}% de su cartera ($${rutaFM(k.vencido_60)} M)`]);
+      // Cartera vencida > 25% de la cartera del KAM
+      if (k.total > 0 && k.vencida / k.total > 0.25) a.push(['Media', `Cartera vencida de ${titleCase(k.vendedor)}: ${Math.round(k.vencida / k.total * 100)}% de su cartera (máximo 25%)`]);
+      // Cartera con más de 60 días: no debería existir, cualquier monto alerta (se muestra el monto total)
+      if (k.vencido_60 > 0) a.push(['Alta', `Cartera con más de 60 días de ${titleCase(k.vendedor)}: $${rutaFM(k.vencido_60)} M`]);
     });
     if (ex.embudo && ex.embudo.ganadas_sin_compra > 0) a.push(['Media', `${ex.embudo.ganadas_sin_compra} cuenta(s) ganada(s) en el CRM sin primera compra`]);
     if (ex.planes && ex.planes.vencidos_30 > 0) a.push(['Media', `${ex.planes.vencidos_30} planes de acción pendientes hace más de 30 días ($${rutaFM(ex.planes.potencial_vencidos_30)} M/mes de potencial)`]);
@@ -5026,13 +5032,21 @@ function rutaBloques(ex, mref, n) {
     ta = `<div style="overflow-x:auto;"><table style="min-width:520px;">${t}</table></div><div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Meta del cliente = presupuesto total del mes × su participación en la venta de ${ANIO - 1}. Cifras en $ millones.</div>`;
   }
   // Cartera
-  let ct = th('KAM', 'Cartera', 'Vencida', '% venc.', '>60 días', 'Recaudo ' + ANIO), tt = [0, 0, 0, 0];
+  // Recaudo del mes en curso (sin IVA = ÷1,19) contra la venta del KAM el mes anterior.
+  // El mes está a medias: el color compara el % de meta contra el ritmo esperado por días hábiles transcurridos.
+  const dh = ex.dias_habiles || {};
+  const ritmo = dh.totales ? (dh.corridos || 0) / dh.totales : 0;
+  const colorMeta = (pct) => rutaColor(ritmo > 0 ? pct / ritmo : pct);
+  let ct = th('KAM', 'Cartera', 'Vencida', '% venc.', '+60 días', 'Recaudo ' + ANIO, 'Recaudo mes sin IVA', 'Meta: venta mes ant.', '% meta'), tt = [0, 0, 0, 0, 0, 0];
   (ex.cartera || []).forEach(k => {
     const pv = k.total ? k.vencida / k.total * 100 : 0;
-    tt[0] += k.total; tt[1] += k.vencida; tt[2] += k.vencido_60; tt[3] += k.recaudo_anio;
-    ct += `<tr><td>${esc(titleCase(k.vendedor))}</td><td class="num">${rutaFM(k.total)}</td><td class="num">${rutaFM(k.vencida)}</td><td class="num" style="color:${pv > 30 ? '#ff6b6b' : (pv > 15 ? '#ff9f43' : '#4ade80')};">${Math.round(pv)}%</td><td class="num" style="color:${k.vencido_60 / (k.total || 1) > 0.10 ? '#ff6b6b' : 'var(--text)'};">${rutaFM(k.vencido_60)}</td><td class="num">${rutaFM(k.recaudo_anio)}</td></tr>`;
+    const neto = (k.recaudo_mes || 0) / 1.19, metaR = k.venta_mes_ant || 0, pm = metaR ? neto / metaR * 100 : null;
+    tt[0] += k.total; tt[1] += k.vencida; tt[2] += k.vencido_60; tt[3] += k.recaudo_anio; tt[4] += neto; tt[5] += metaR;
+    ct += `<tr><td>${esc(titleCase(k.vendedor))}</td><td class="num">${rutaFM(k.total)}</td><td class="num">${rutaFM(k.vencida)}</td><td class="num" style="color:${pv > 30 ? '#ff6b6b' : (pv > 15 ? '#ff9f43' : '#4ade80')};">${Math.round(pv)}%</td><td class="num" style="color:${k.vencido_60 > 0 ? '#ff6b6b' : 'var(--text)'};">${rutaFM(k.vencido_60)}</td><td class="num">${rutaFM(k.recaudo_anio)}</td>
+      <td class="num">${rutaFM(neto)}</td><td class="num">${rutaFM(metaR)}</td><td class="num" style="color:${pm !== null ? colorMeta(pm) : 'var(--text)'};font-weight:700;">${pm !== null ? Math.round(pm) + '%' : '—'}</td></tr>`;
   });
-  ct += `<tr style="font-weight:700;"><td>TOTAL</td><td class="num">${rutaFM(tt[0])}</td><td class="num">${rutaFM(tt[1])}</td><td class="num">${tt[0] ? Math.round(tt[1] / tt[0] * 100) : 0}%</td><td class="num">${rutaFM(tt[2])}</td><td class="num">${rutaFM(tt[3])}</td></tr>`;
+  const pmT = tt[5] ? tt[4] / tt[5] * 100 : null;
+  ct += `<tr style="font-weight:700;"><td>TOTAL</td><td class="num">${rutaFM(tt[0])}</td><td class="num">${rutaFM(tt[1])}</td><td class="num">${tt[0] ? Math.round(tt[1] / tt[0] * 100) : 0}%</td><td class="num">${rutaFM(tt[2])}</td><td class="num">${rutaFM(tt[3])}</td><td class="num">${rutaFM(tt[4])}</td><td class="num">${rutaFM(tt[5])}</td><td class="num" style="color:${pmT !== null ? colorMeta(pmT) : 'var(--text)'};">${pmT !== null ? Math.round(pmT) + '%' : '—'}</td></tr>`;
   // Embudo
   const e = ex.embudo || {};
   let et = th('Etapa', 'Cuentas', '$/mes potencial');
@@ -5042,8 +5056,8 @@ function rutaBloques(ex, mref, n) {
   const pl = ex.planes || {};
   let pt = th('Estado', 'Planes', '$/mes potencial');
   (pl.estados || []).forEach(x => { pt += `<tr><td>${esc(x.estado)}</td><td class="num">${x.planes}</td><td class="num">${rutaFM(x.potencial)}</td></tr>`; });
-  const cardCartera = `<div class="card"><h2>Cartera y recaudo por KAM</h2><div style="overflow-x:auto;"><table style="min-width:480px;">${ct}</table></div>
-      <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cartera: foto actual (sin histórico); aún no hay meta de recaudo por KAM. Cifras en $ millones.</div></div>`;
+  const cardCartera = `<div class="card"><h2>Cartera y recaudo por KAM</h2><div style="overflow-x:auto;"><table style="min-width:760px;">${ct}</table></div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">Cartera: foto actual (sin histórico). Recaudo mes sin IVA = recaudo del mes en curso ÷ 1,19. Meta = venta del KAM el mes anterior. % meta = recaudo sin IVA ÷ meta; el mes está a medias, así que el color compara contra el ritmo esperado por días hábiles${dh.totales ? ` (${dh.corridos} de ${dh.totales} = ${Math.round(ritmo * 100)}%)` : ''}. Cifras en $ millones.</div></div>`;
   if (ex.restringido) return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:16px;">${cardCartera}</div><div style="font-size:11px;color:var(--text-dim);margin-top:8px;">Estás viendo solo tus KAM asignados. Tipo A, embudo CRM y planes de acción son visibles para administración y gerencia.</div>`;
   return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:16px;">
     <div class="card"><h2>Aliados Tipo A${mref ? ' · ' + MESES[mref - 1] : ''}</h2>${ta}</div>
